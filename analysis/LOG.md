@@ -1,0 +1,84 @@
+# Lab log: reference-swap study (milestone 6)
+
+Scoping note: `docs/scoping/2026-12-04-reference-swap-study.md`. Decision records: 0001 (data policy open), 0003 (study design, proposed).
+
+## 2026-12-04: Setup
+
+- Data policy: open (record 0001). All data are public SRA runs and NCBI assemblies.
+- Answers carried over from the scoping note (Ant, 2026-12-04):
+  - Arm 1: four empirical Timme et al. 2017 sets (PeerJ 5:e3893). Sheets from github.com/WGS-standards-and-analysis/datasets at commit f12bc8f (2019-08-04), copied to `analysis/explore/data/timme/` with SHA-256 in `data/SHA256SUMS`.
+  - Independent check: Timme simulated *S.* Bareilly set with truth VCF (150 variable sites, TreeToReads, anchor GCA_000439415.1).
+  - Pipeline: Snippy plus snippy-core, one run per reference.
+  - References: Mash distance tiers plus each set's own suggested reference.
+  - Thresholds: 5, 10, 25 SNPs; t10 is the headline.
+- Answers from the /bio-explore questions (Ant, 2026-12-04):
+  - Arm 2: *S.* Enteritidis European outbreak (Dallman et al. 2016, Microb Genom, PMC5320589). 530 SRA runs with PHE SNP addresses (t250 to t0) from github.com/timdallman/sent_14b commit e688969 (`supplementary_table.xlsx`). Outbreak membership was defined by SNP address 1.2.3.38.38.38 against AM933172, not by epidemiology. This is a selection bias by one reference. Log it in every result for this arm.
+  - Input: reads, downsampled to 50x with rasusa (seed 42).
+  - Headline denominator: all pairs in a set. A pair crosses threshold t when its minimum distance over references is at most t and its maximum is above t.
+  - Negative control: the set's own reference and a rotated, contig-reordered copy of it. Expected crossings: 0.
+  - Long runs: in the cloud now.
+- Environment: micromamba 2.10.0, env `study` (conda-forge, bioconda, strict priority). Snippy 4.6.0, snippy-core 4.6.0, bwa 0.7.18, Mash 2.3, rasusa 5.1.1, seqkit 2.14.0, sra-tools 3.4.1. Explicit lock: `analysis/explore/env/study.lock.txt`.
+- Network: ENA and NCBI hosts were added to the cloud environment on 2026-12-04.
+- Timing check (not an outcome result): SRR498373 against GCA_000439415.1. Download 52 s, rasusa 26 s, Snippy 54 s on 4 CPUs. 89 SNPs called; this isolate is an outgroup.
+
+## Open before the plan is frozen
+
+- RESOLVED (Ant, 15:29): distance = snp-dists on core.full.aln (pairwise, sites called in both); core.aln (core-only) is a robustness run.
+- RESOLVED (Ant, 15:29): intervals = bootstrap over isolates within each set, 2,000 resamples, fixed seed. Record 0003 must change from exact binomial.
+- RESOLVED (Ant, 15:29): arm 2 = seeded random 150 of the 530 isolates (seed 20261204).
+
+## 2026-12-04: Reference choice (design step, no outcome seen)
+
+- Script: `analysis/explore/01_pick_references.py`, then `02_repick_bands.py`. Pool: NCBI RefSeq complete genomes of each species, atypical excluded, seeded random 200 (seed 20261204). Mash 2.3, sketch size 10,000.
+- First bands (T1 0.0002 to 0.002, T2 0.004 to 0.012, T3 0.015 to 0.035) left Listeria with no T1 and no T3, and Bareilly with no T1. Post hoc design change (made after seeing Mash distance distributions, before any SNP distance): T1 [0.0002, 0.003], T2 [0.004, 0.012], T3 [0.015, 0.05], each pick nearest to 0.001, 0.008 and 0.025. Old picks kept in `work/refs/references.v1.tsv`.
+- Listeria and Bareilly have no genome between 0.0002 and 0.003 in the sample (Listeria: 4 genomes under 0.00005, which are likely the same strain, then 0.0037). These two sets have no T1 tier.
+
+| Set | T0 own | T1 near | T2 mid | T3 far |
+| --- | --- | --- | --- | --- |
+| Listeria 1408MLGX6 | GCA_001047715.1 CFSAN023463 | none | GCF_002208215.1 (0.0077) | GCF_008807875.1 (0.0372) |
+| Bareilly 1203NYJAP | GCA_000439415.1 CFSAN000189 | none | GCF_040822535.1 (0.0100) | GCF_000493295.2 Poona (0.0183) |
+| Campylobacter 0810PADBR | GCA_001879185.1 D7331 (27 scaffolds) | GCF_000025425.1 IA3902 (0.0006) | GCF_037671125.1 (0.0080) | GCF_001506705.1 (0.0250) |
+| E. coli 1405WAEXK | GCA_000703365.1 2011C-3609 (7 contigs) | GCF_024300765.1 (0.0004) | GCF_900636795.1 NCTC9064 (0.0087) | GCF_052907965.1 (0.0252) |
+| Enteritidis sent14b | GCA_000009505.1 P125109 | GCF_001973785.2 CFSAN051827 (0.0010) | GCF_003590755.1 Dublin (0.0060) | GCF_000493295.2 Poona (0.0178) |
+
+- Negative control reference R0rot: each T0 contig rotated by half its length, contig order reversed. Draft T0s (E. coli, Campylobacter) are not circular, so rotation adds an artificial junction per contig; reads that span it do not map. Expected effect: a few hundred bases fewer called; no SNP change.
+
+## Analysis plan (2026-12-04), frozen before any SNP distance is viewed
+
+- Question: In public outbreak sets, what fraction of all isolate pairs falls on different sides of t = 5, 10, 25 SNPs depending only on which reference Snippy maps to? Headline: pooled arm 1 rate and arm 2 rate at t10.
+- Prior knowledge: PoC simulation gave 4.0% (45 of 1,128) at t10. Pightling 2014, Bush 2020, Valiente-Mullor 2021 show reference effects on calls. I have not seen SNP distances for these sets. Dallman 2016 SNP addresses are known (389 of 530 in 1.2.3.38.38.38).
+- Unit: the isolate. Pairs share isolates and are not independent. n: arm 1 sets 9, 22, 22, 31 isolates (outbreak 3, 14, 18, 28); arm 2 150. Intervals: bootstrap over isolates within each set, 2,000 resamples, seed 20261204, percentile 95%.
+- Design: per set, all references in the table plus R0rot. Reads downsampled to 50x (rasusa 5.1.1, seed 42, genome size from T0). Snippy 4.6.0 defaults. snippy-core 4.6.0 defaults (no mask). Distance: snp-dists on core.full.aln (pairwise, sites called in both). A pair crosses t when min over references <= t < max over references, over the real tiers only (not R0rot).
+- Positive control (independent check): Timme simulated set against GCA_000439415.1. Pass: per isolate, Snippy SNP recall >= 0.95 against the truth VCF, and at most 2 false-positive SNP sites per isolate; pairwise distances equal truth distances for >= 95% of pairs. Fail: stop and report before arm runs count.
+- Negative control: crossings between T0 and R0rot, per set. Acceptable: 0. Any crossing is a finding and sets the noise floor; the headline is then reported beside it.
+- Robustness set: (1) leave-one-set-out for the pooled arm 1 rate; (2) alternative distance: core.aln (core-only) with snp-dists; (3) depth covariate: full depth instead of 50x for arm 1 only; (4) alternative method: none planned (SnapperDB is out of scope). Fragile: headline changes by more than half its value, or its interval includes the negative-control rate, under any of (1) to (3).
+- Refutation: the t10 crossing rate is not above the R0rot rate (interval overlaps), or is below 1% in both arms.
+- Diagnostics: per isolate per reference, fraction of reference called (non-gap, non-N) and SNP count; flag isolates whose T0 fraction is under 0.90. Failure looks like: one isolate drives most crossings (check leave-one-isolate-out counts).
+- Sample QC and exclusion (fixed now): exclude an isolate from its set if the downsampled depth is under 30x, or under 90% of T0 is called, or Mash distance to T0 is above 0.05 (wrong species). Log each exclusion; rerun the headline with and without excluded isolates.
+- Filters: Snippy defaults only (mincov 10, minfrac 0, minqual 100 as in 4.6.0). Independent of the outcome because they are fixed before any distance.
+- Test family: descriptive rates with intervals; no hypothesis tests. Three thresholds x two arms = 6 rates; all are reported.
+- Status target: pre-specified (public data; the hypothesis came from the PoC simulation, not from these data).
+- Post hoc run budget before asking Ant: 3.
+
+## 2026-12-04: Run fixes (implementation only, no outcome seen)
+
+- ENA lookups and EBI FTP downloads failed now and then (curl exit 35, empty API reply). Added retries with backoff; an isolate that still fails is skipped and listed in `runs/<set>/skipped.txt`.
+- The species QC used `mash dist -r -m 2` on reads. It gave 0.197 for a simulated isolate of the reference strain itself, because read errors add k-mers. Changed to `mash screen` (identity of T0 contained in the reads). The rule "Mash distance to T0 above 0.05" is applied as "screen identity below 0.95". This is a change of tool for the same rule, decided before any SNP distance.
+- Snippy's `ref.fa` is a link into its `reference/` folder; the clean-up step now keeps `reference/ref.fa` and its index.
+- Convention defect in the Timme simulated truth VCF: for all 151 records the REF base matches GCA_000439415.1 contig 1 at POS-1, and only 45 match at POS. The file's POS is one past the 1-based position. `05_check_sim.py` subtracts 1. Found when a first check gave 0 true positives for every isolate. That first check also ran early on 16 of 23 isolates (a wait-condition bug); it does not count.
+
+## 2026-12-04: Independent check, Timme simulated set (result)
+
+- Plan reference: positive control in the frozen plan. Pass: per isolate recall >= 0.95 and <= 2 false positives; >= 95% of pairs exact.
+- Method: `05_check_sim.py work results/sim_check`. 23 isolates, reads at about 39x (below 50x, so not downsampled), mash screen identity to T0 0.9991 for all. Snippy 4.6.0 to GCA_000439415.1; snippy-core; snp-dists 0.8.2 (`-m`) on core.full.aln.
+- Scoring bugs found in my check script before the result below, all in the scorer, none in the pipeline:
+  1. Truth VCF POS is one past the true position (see above).
+  2. Counted only Snippy `TYPE=snp`; adjacent SNPs come as `mnp` or `complex`. Now scored from `snps.aligned.fa`, the same input snp-dists uses.
+  3. Snippy writes `snps.aligned.fa` records in varying order; now selected by name.
+  4. Truth GT 2 (multi-allelic) was ignored; now scored by allele.
+- Result:
+  - Per isolate: 19 of 23 isolates have 0 FN and 0 FP. The 4 outgroup isolates (76 to 92 SNPs from the anchor) each miss the same 3 sites (79663, 3682309, 4430717), where Snippy reports no coverage (`-`). 0 FP in all isolates. Isolate criterion: PASS.
+  - Pairs: 177 of 253 exact (0.70). Pair criterion (>= 0.95): FAIL.
+  - All 173 pairs with truth distance <= 40 SNPs are exact. All 76 mismatches have truth distance >= 81 and are undercounts by 3 to 5 SNPs (the 3 uncovered sites). All 153 outbreak-outbreak pairs are exact.
+- Interpretation: Snippy at about 40x is exact at every distance that matters for t5, t10 and t25 in this set. The frozen pair criterion fails only because of pairs far above every threshold. Status: positive control failed as frozen; the threshold-range result is post hoc.
+- Decision asked of Ant: accept the check for the threshold range, or treat it as a fail.

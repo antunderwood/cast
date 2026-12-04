@@ -22,4 +22,4 @@ We use the four empirical benchmark sets of Timme et al. 2017 (PeerJ 5:e3893), w
 
 ## Consequences
 
-All data are public, so decision 0001 (open) still holds. The benchmark sets are small (10 to 31 isolates), so counts need exact binomial intervals; the second arm exists to give enough pairs near the thresholds. The Timme simulated set is the independent check of pipeline accuracy. Tool versions and parameters are pinned (bio-repro).
+All data are public, so decision 0001 (open) still holds. The benchmark sets are small (10 to 31 isolates), so counts need intervals from a bootstrap over isolates (pairs share isolates and are not independent; changed from exact binomial by Ant on 2026-12-04); the second arm exists to give enough pairs near the thresholds. The Timme simulated set is the independent check of pipeline accuracy. Tool versions and parameters are pinned (bio-repro).
