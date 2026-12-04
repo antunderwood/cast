@@ -70,6 +70,11 @@ whether it is acceptable is an operational judgement, not a technical one.
 
 **Decide before:** milestone 4. Implement behind a trait so it stays cheap.
 
+**Proposed resolution (2026-12-04):** decision records 0004 and 0005. Founders are
+eligible public genomes under a nested leader rule, so integers can be assigned with no
+central counter. Label form `SAL1-L12045:3.1.1.2.1`, frozen by monthly snapshots. See
+SPEC section 7.
+
 ---
 
 ## 5. Whether this is a spec, software, or a study

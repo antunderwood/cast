@@ -22,7 +22,7 @@ Project glossary. Agents and humans use these words with exactly these meanings.
 | Distance (d) | Number of shared sites carrying different alleles; always reported with n | SNP distance from a reference pipeline |
 | Sketch | Compact per-genome summary for neighbour search (spec section 5) | Profile |
 | Spec version | Version of docs/SPEC.md stamped on every artefact; cross-version comparison is refused | Software version |
-| Founder / cluster name | Name that converges across nodes without a curator (spec section 7) | Registry identifier |
+| Founder / cluster name | See Founder and Label below (spec section 7) | Registry identifier |
 | Expected output | Reference/comparison test data (never "golden") | Observed output |
 
 ## Sequencing (if applicable)
@@ -31,3 +31,22 @@ Project glossary. Agents and humans use these words with exactly these meanings.
 | --- | --- | --- |
 | Isolate | One bacterial genome assembly (or reads) from one culture | Sample |
 | Assembly | Contigs for one isolate, the input to `cast profile` | Reference genome |
+
+## Nomenclature (decision records 0004 to 0006, proposed)
+
+| Term | Meaning in this project | Avoid |
+| --- | --- | --- |
+| --- | --- | --- |
+| Threshold t | One level of the ladder 250, 100, 50, 25, 10, 5, 2, 0 SNPs | T (the recombination window count in SPEC 4), cutoff |
+| Founder | An eligible public genome that starts a cluster at a level under the leader rule | Reference, representative |
+| Eligible genome | A pinned INSDC assembly with linked public reads that passes the founder QC | Public genome (too broad) |
+| Leader rule | Assign each genome to the earliest founder within t inside its parent cluster, in INSDC first-public date order | Clustering, single linkage |
+| Anchor | A public genome named in a record with its d and n, used for bounds | Reference |
+| Record | The machine-readable published form: label, founders, d and n per level, anchors, snapshot ID | Profile, entry |
+| Label | The short spoken form, for example SAL1-L12045:3.1.1.2.1 | Address (ambiguous), name |
+| Snapshot | A dated, published list of eligible accessions that fixes label integers | Release, version |
+| Provisional name | P-LABCODE-counter, for a private isolate where it would found a cluster | Private name |
+| Excluded | Lower bound above t plus margin, from public records | Ruled out (informal) |
+| Candidate | Not excluded; needs direct comparison | Match |
+| Confirmed | d(A,B) at most t from a direct comparison of the two genomes | Ruled in |
+| Sentinel | One isolate of a new clone deposited early so that it becomes a public founder | Index case |
