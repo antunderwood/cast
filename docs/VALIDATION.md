@@ -66,6 +66,16 @@ Check: identical names from identical index unions; names only ever merge; end-t
 query latency; candidate set size in a dominant clone such as *Salmonella*
 Enteritidis, where sketch filtering will be least selective.
 
+## 6. Nomenclature checks (decision records 0004 to 0006)
+
+- False-exclusion rate of the bounds in SPEC 7.7, as a function of the distance `r` to
+  the nearest anchor and of `n`, per species. Sets the margin `m`.
+- Effect of plasmid sites on `d` for outbreak pairs.
+- Label stability across snapshots when INSDC records change after a cut-off (late
+  read links, suppression).
+- Provisional ONT mask: `d` between ONT-only and short-read records of the same
+  isolates (part of study 3).
+
 ## Benchmark material
 
 - FDA and NCBI benchmark datasets with curated truth.
