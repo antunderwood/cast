@@ -92,3 +92,4 @@ Scoping note: `docs/scoping/2026-12-04-reference-swap-study.md`. Decision record
   3. Flag: a pair whose n varies by more than 5% of its median n across the real tiers (T0 to T3). Flagged pairs are listed beside the crossing counts; they are not removed. The 5% cut-off is my choice, made before any result.
 - 2026-12-04 18:48: the tracked task reached its 2 h limit during Campylobacter (6/22 done). Relaunched; finished runs are skipped.
 - 2026-12-04 20:48: the tracked task reached its 2 h limit during Campylobacter (16/22 done). Relaunched; finished runs are skipped.
+- Decision (Ant, 2026-12-04 21:32): keep all 150 sampled Enteritidis isolates in arm 2, although the run now ends about 08:00 UTC on 6 Dec.
