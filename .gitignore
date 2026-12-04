@@ -43,3 +43,4 @@ data/raw/
 # analysis working files (regenerated)
 analysis/explore/work/
 analysis/explore/results/**/core.*
+__pycache__/
