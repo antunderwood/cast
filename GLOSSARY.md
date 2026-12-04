@@ -1,0 +1,33 @@
+# GLOSSARY
+
+Project glossary. Agents and humans use these words with exactly these meanings. docs/SPEC.md is normative; where this file and the spec disagree, the spec wins.
+
+## Project
+
+- **Project goal:** Reference-free, federated SNP typing for bacteria, with distances that depend only on the two genomes compared.
+- **Reference:** none (see .bio-skills.yaml).
+
+## CAST
+
+| Term | Meaning in this project | Not to be confused with |
+| --- | --- | --- |
+| k | Odd k-mer length; the middle base is the variable base. Default 31 pending OPEN_QUESTIONS Q1 | Flank length (k-1)/2 each side |
+| Site | The middle base of an odd-length k-mer, named by its two flanks | A reference coordinate |
+| Flanks | The (k-1)/2 bases either side of the variable base | The k-mer |
+| Site identifier | Two flanks, 2-bit packed and canonicalised over strands; excludes the variable base | Allele |
+| Allele | The base at the site; all alleles at one site share one identifier | Variant (no reference defines REF) |
+| Single-copy | A site whose flanks occur once in that genome; only these enter a profile | Core genome |
+| Profile | The set of (site, allele) pairs with single-copy flanks in one genome | Sketch |
+| Shared sites (n) | Sites present in both profiles being compared | Core-genome length |
+| Distance (d) | Number of shared sites carrying different alleles; always reported with n | SNP distance from a reference pipeline |
+| Sketch | Compact per-genome summary for neighbour search (spec section 5) | Profile |
+| Spec version | Version of docs/SPEC.md stamped on every artefact; cross-version comparison is refused | Software version |
+| Founder / cluster name | Name that converges across nodes without a curator (spec section 7) | Registry identifier |
+| Expected output | Reference/comparison test data (never "golden") | Observed output |
+
+## Sequencing (if applicable)
+
+| Term | Meaning in this project | Not to be confused with |
+| --- | --- | --- |
+| Isolate | One bacterial genome assembly (or reads) from one culture | Sample |
+| Assembly | Contigs for one isolate, the input to `cast profile` | Reference genome |

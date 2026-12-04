@@ -1,0 +1,37 @@
+# .bio-skills.yaml : read by every bio-* skill. Missing file = restricted.
+version: 1
+
+project_types: [rust-tool]
+languages: [rust]                   # poc/ is Python reference behaviour only, not shipped
+
+data_policy: open                   # decision record in docs/decisions/0001-data-policy.md
+
+tracker:
+  kind: files                       # no git repo yet; switch to github or gitlab once one exists
+  labels:
+    spec: "bio:spec"
+    ticket: "bio:ticket"
+    decision: "bio:decision"
+    needs_human: "bio:needs-human"
+    ready_for_agent: "bio:ready-for-agent"
+    science_review: "bio:science-review"
+
+data_types: [wgs, snp-typing]       # bacterial isolate genome assemblies
+controlled_access: false
+
+reference: none                     # CAST is reference-free by design
+
+environment: other                  # cargo (no Cargo.toml committed yet)
+
+paths:
+  glossary: GLOSSARY.md
+  decisions_dir: docs/decisions
+  test_files: tests/test-files
+  lab_log: analysis/LOG.md
+  figures: figures
+
+science_reviewer: none              # warning: bio:science-review items have no owner
+science_reviewer_backup: none
+
+feedback_loop:
+  max_seconds: 60
