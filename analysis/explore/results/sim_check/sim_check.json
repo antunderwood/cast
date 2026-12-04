@@ -1,0 +1,239 @@
+{
+ "isolates": [
+  {
+   "isolate": "CFSAN000189",
+   "run": "SRR3020612",
+   "truth": 0,
+   "called": 0,
+   "tp": 0,
+   "fp": 0,
+   "fn": 0,
+   "recall": 1.0
+  },
+  {
+   "isolate": "CFSAN000191",
+   "run": "SRR3020613",
+   "truth": 100,
+   "called": 97,
+   "tp": 97,
+   "fp": 0,
+   "fn": 3,
+   "recall": 0.97
+  },
+  {
+   "isolate": "CFSAN000211",
+   "run": "SRR3020614",
+   "truth": 88,
+   "called": 85,
+   "tp": 85,
+   "fp": 0,
+   "fn": 3,
+   "recall": 0.9659
+  },
+  {
+   "isolate": "CFSAN000212",
+   "run": "SRR3020615",
+   "truth": 86,
+   "called": 83,
+   "tp": 83,
+   "fp": 0,
+   "fn": 3,
+   "recall": 0.9651
+  },
+  {
+   "isolate": "CFSAN000228",
+   "run": "SRR3020616",
+   "truth": 81,
+   "called": 78,
+   "tp": 78,
+   "fp": 0,
+   "fn": 3,
+   "recall": 0.963
+  },
+  {
+   "isolate": "CFSAN000661",
+   "run": "SRR3020617",
+   "truth": 27,
+   "called": 27,
+   "tp": 27,
+   "fp": 0,
+   "fn": 0,
+   "recall": 1.0
+  },
+  {
+   "isolate": "CFSAN000669",
+   "run": "SRR3020618",
+   "truth": 27,
+   "called": 27,
+   "tp": 27,
+   "fp": 0,
+   "fn": 0,
+   "recall": 1.0
+  },
+  {
+   "isolate": "CFSAN000700",
+   "run": "SRR3020619",
+   "truth": 28,
+   "called": 28,
+   "tp": 28,
+   "fp": 0,
+   "fn": 0,
+   "recall": 1.0
+  },
+  {
+   "isolate": "CFSAN000752",
+   "run": "SRR3020620",
+   "truth": 27,
+   "called": 27,
+   "tp": 27,
+   "fp": 0,
+   "fn": 0,
+   "recall": 1.0
+  },
+  {
+   "isolate": "CFSAN000753",
+   "run": "SRR3020621",
+   "truth": 27,
+   "called": 27,
+   "tp": 27,
+   "fp": 0,
+   "fn": 0,
+   "recall": 1.0
+  },
+  {
+   "isolate": "CFSAN000951",
+   "run": "SRR3479289",
+   "truth": 27,
+   "called": 27,
+   "tp": 27,
+   "fp": 0,
+   "fn": 0,
+   "recall": 1.0
+  },
+  {
+   "isolate": "CFSAN000952",
+   "run": "SRR3020623",
+   "truth": 27,
+   "called": 27,
+   "tp": 27,
+   "fp": 0,
+   "fn": 0,
+   "recall": 1.0
+  },
+  {
+   "isolate": "CFSAN000954",
+   "run": "SRR3020624",
+   "truth": 27,
+   "called": 27,
+   "tp": 27,
+   "fp": 0,
+   "fn": 0,
+   "recall": 1.0
+  },
+  {
+   "isolate": "CFSAN000958",
+   "run": "SRR3020625",
+   "truth": 27,
+   "called": 27,
+   "tp": 27,
+   "fp": 0,
+   "fn": 0,
+   "recall": 1.0
+  },
+  {
+   "isolate": "CFSAN000960",
+   "run": "SRR3020626",
+   "truth": 27,
+   "called": 27,
+   "tp": 27,
+   "fp": 0,
+   "fn": 0,
+   "recall": 1.0
+  },
+  {
+   "isolate": "CFSAN000961",
+   "run": "SRR3020627",
+   "truth": 27,
+   "called": 27,
+   "tp": 27,
+   "fp": 0,
+   "fn": 0,
+   "recall": 1.0
+  },
+  {
+   "isolate": "CFSAN000963",
+   "run": "SRR3020628",
+   "truth": 27,
+   "called": 27,
+   "tp": 27,
+   "fp": 0,
+   "fn": 0,
+   "recall": 1.0
+  },
+  {
+   "isolate": "CFSAN000968",
+   "run": "SRR3020725",
+   "truth": 27,
+   "called": 27,
+   "tp": 27,
+   "fp": 0,
+   "fn": 0,
+   "recall": 1.0
+  },
+  {
+   "isolate": "CFSAN000970",
+   "run": "SRR3020726",
+   "truth": 27,
+   "called": 27,
+   "tp": 27,
+   "fp": 0,
+   "fn": 0,
+   "recall": 1.0
+  },
+  {
+   "isolate": "CFSAN001112",
+   "run": "SRR3020727",
+   "truth": 27,
+   "called": 27,
+   "tp": 27,
+   "fp": 0,
+   "fn": 0,
+   "recall": 1.0
+  },
+  {
+   "isolate": "CFSAN001115",
+   "run": "SRR3020728",
+   "truth": 27,
+   "called": 27,
+   "tp": 27,
+   "fp": 0,
+   "fn": 0,
+   "recall": 1.0
+  },
+  {
+   "isolate": "CFSAN001118",
+   "run": "SRR3020729",
+   "truth": 27,
+   "called": 27,
+   "tp": 27,
+   "fp": 0,
+   "fn": 0,
+   "recall": 1.0
+  },
+  {
+   "isolate": "CFSAN001140",
+   "run": "SRR3020730",
+   "truth": 27,
+   "called": 27,
+   "tp": 27,
+   "fp": 0,
+   "fn": 0,
+   "recall": 1.0
+  }
+ ],
+ "pairs_exact_fraction": 0.6996,
+ "n_pairs": 253,
+ "pass_isolates": true,
+ "pass_pairs": false,
+ "PASS": false
+}
