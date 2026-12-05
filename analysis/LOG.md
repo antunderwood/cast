@@ -122,3 +122,4 @@ Scoping note: `docs/scoping/2026-12-04-reference-swap-study.md`. Decision record
 - Context for the headline (one-off count from `pairs.tsv`, QC-passing pairs): every pair with min d <= 10 crosses at t10 in all 4 sets (4, 100, 154, 239 pairs; total 497). T0 vs T1 alone gives 0 crossings at t10 in the 2 sets that have a T1 (E. coli, Campylobacter).
 - 2026-12-05 11:11: the tracked task reached its 2 h limit during S. Enteritidis (87 of 150 done). Relaunched.
 - 2026-12-05 13:11: the tracked task reached its 2 h limit during S. Enteritidis (105 of 150 done). SRR1965742 failed its MD5 check after retries and was skipped; restarts retry it. `06` now ignores skipped.txt and counts an isolate when all its runs exist. Relaunched.
+- 2026-12-05 15:11: the tracked task reached its 2 h limit during S. Enteritidis (124 of 150 done; SRR1965742 retried and finished). Relaunched.
