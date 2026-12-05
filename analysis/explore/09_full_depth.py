@@ -18,7 +18,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-SETS = ["ecoli_1405WAEXK", "campylobacter_0810PADBR", "bareilly_1203NYJAP", "listeria_1408MLGX6"]
+SETS = ["ecoli_1405WAEXK", "bareilly_1203NYJAP", "listeria_1408MLGX6", "campylobacter_0810PADBR"]  # Campylobacter last: deepest reads
 KEEP = {"ref.fa", "ref.fa.fai", "snps.aligned.fa", "snps.vcf", "snps.tab", "snps.txt", "snps.log"}
 
 
