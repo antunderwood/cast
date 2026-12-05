@@ -53,18 +53,24 @@ def as_array(s: bytes) -> np.ndarray:
 
 
 def pairwise(aln: np.ndarray, ref: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-    """Return d, n and the one-sided coverage bound, each an isolate x isolate matrix."""
-    called = np.isin(aln, ACGT)
-    cf = called.astype(np.float64)
-    n = cf @ cf.T
-    same = np.zeros_like(n)
-    for b in ACGT:
-        m = (aln == b).astype(np.float64)
-        same += m @ m.T
+    """Return d, n and the one-sided coverage bound, each an isolate x isolate matrix.
+
+    Works in column chunks so that arm 2 (150 isolates x 4.7 Mb) fits in memory.
+    float64 sums of 0/1 products are exact far beyond genome length.
+    """
+    k = aln.shape[0]
+    n, same, one = np.zeros((k, k)), np.zeros((k, k)), np.zeros((k, k))
+    for s in range(0, aln.shape[1], 200_000):
+        a, r = aln[:, s : s + 200_000], ref[s : s + 200_000]
+        called = np.isin(a, ACGT)
+        cf = called.astype(np.float64)
+        n += cf @ cf.T
+        for b in ACGT:
+            m = (a == b).astype(np.float64)
+            same += m @ m.T
+        alt = (called & (a != r[None, :])).astype(np.float64)
+        one += alt @ (~called).astype(np.float64).T
     d = n - same
-    alt = (called & (aln != ref[None, :])).astype(np.float64)
-    nocall = (~called).astype(np.float64)
-    one = alt @ nocall.T
     bound = one + one.T
     return d.round().astype(np.int64), n.round().astype(np.int64), bound.round().astype(np.int64)
 
