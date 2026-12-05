@@ -125,3 +125,4 @@ Scoping note: `docs/scoping/2026-12-04-reference-swap-study.md`. Decision record
 - 2026-12-05 15:11: the tracked task reached its 2 h limit during S. Enteritidis (124 of 150 done; SRR1965742 retried and finished). Relaunched.
 - 2026-12-05 17:11: the tracked task reached its 2 h limit during S. Enteritidis (141 of 150 done). Relaunched. The same task now starts the full-depth run (`09_full_depth.py`, work/full) when arm 2 ends.
 - Decision (Ant, 2026-12-05 17:46): use similar depths across sets in robustness (3); 150x is too much. `09_full_depth.py` now caps every isolate at 100x (rasusa, seed 42); an isolate below 100x keeps all reads. Approximate raw depth from file sizes: E. coli and S. Bareilly about 58x, Listeria about 108x, Campylobacter about 350x. Ant confirmed 100x on a card (17:47).
+- 2026-12-05 18:01: arm 2 mapping finished, 150 of 150 isolates on all 5 references. The depth check (100x) started at once in the same task. Arm 2 analysis started.
