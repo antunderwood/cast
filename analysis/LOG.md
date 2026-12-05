@@ -134,3 +134,4 @@ Scoping note: `docs/scoping/2026-12-04-reference-swap-study.md`. Decision record
 - Median pairwise d per reference: T0 15, T1 15, T2 (S. Dublin) 39, T3 (S. Poona) 103.
 - Context (one-off count from `pairs.tsv`, QC-passing pairs): every pair with min d <= 10 crosses at t10 (4,199 of 4,199). T0 vs T1 alone (Mash 0.0010): 38 crossings at t10 (0.36% of pairs). T0 to T2: 4,153.
 - Refutation criteria: not met in arm 2.
+- 2026-12-05 19:11: the tracked task reached its 2 h limit during the depth check (E. coli 7 of 9). Relaunched `09_full_depth.py` alone; finished runs are skipped.
