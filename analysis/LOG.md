@@ -126,3 +126,11 @@ Scoping note: `docs/scoping/2026-12-04-reference-swap-study.md`. Decision record
 - 2026-12-05 17:11: the tracked task reached its 2 h limit during S. Enteritidis (141 of 150 done). Relaunched. The same task now starts the full-depth run (`09_full_depth.py`, work/full) when arm 2 ends.
 - Decision (Ant, 2026-12-05 17:46): use similar depths across sets in robustness (3); 150x is too much. `09_full_depth.py` now caps every isolate at 100x (rasusa, seed 42); an isolate below 100x keeps all reads. Approximate raw depth from file sizes: E. coli and S. Bareilly about 58x, Listeria about 108x, Campylobacter about 350x. Ant confirmed 100x on a card (17:47).
 - 2026-12-05 18:01: arm 2 mapping finished, 150 of 150 isolates on all 5 references. The depth check (100x) started at once in the same task. Arm 2 analysis started.
+
+## Arm 2 results (2026-12-05 18:50 UTC)
+
+- S. Enteritidis: 150 isolates; 4 excluded by QC, all for depth under 30x (SRR3410208, SRR3585359, SRR3049783, SRR3049549). 146 pass, 10,585 pairs.
+- `07_pool.py results/arms`: t5 3,606 (0.341, CI 0.254 to 0.431); t10 4,199 (0.397, CI 0.312 to 0.486); t25 6,555 (0.619, CI 0.515 to 0.731). Negative control 0 at every threshold. With excluded isolates, t10 4,258 of 11,175. Core-only t10 4,438. Post hoc edge mask t10 2,695 (0.255, CI 0.199 to 0.310); t25 377.
+- Median pairwise d per reference: T0 15, T1 15, T2 (S. Dublin) 39, T3 (S. Poona) 103.
+- Context (one-off count from `pairs.tsv`, QC-passing pairs): every pair with min d <= 10 crosses at t10 (4,199 of 4,199). T0 vs T1 alone (Mash 0.0010): 38 crossings at t10 (0.36% of pairs). T0 to T2: 4,153.
+- Refutation criteria: not met in arm 2.
