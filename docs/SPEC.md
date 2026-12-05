@@ -57,7 +57,9 @@ A site occurrence MUST be discarded if:
 - it is palindromic as above;
 - its site identifier occurs more than once in that genome, in either orientation.
   This is the **single-copy filter**, and it removes IS elements, rRNA operons and
-  recent duplications. The filter is per genome, not per dataset.
+  recent duplications. The filter is per genome, not per dataset. It counts site
+  identifiers in the assembly before the per-base mask (7.2). The mask then removes
+  sites; it never makes a site single-copy (record 0007).
 
 ### 2.4 Profiles
 
@@ -212,7 +214,8 @@ these hold:
 - its profile is computed after the **per-base mask**.
 
 The per-base mask maps the genome's own short reads to its own assembly and sets to N
-every base with depth under 10 or a major-allele fraction under 0.90. The spec version
+every base with depth under 10, or where fewer than 90% of the reads that cover the
+base carry the assembly base (record 0007). The spec version
 pins the aligner and its version. Section 2.3 then discards every window that holds an
 N.
 
@@ -221,7 +224,7 @@ after validation study 3.
 
 Private isolates MUST apply the same mask before a record is published. A private
 isolate with ONT reads only uses a provisional ONT mask: its own long reads mapped to
-its own assembly, with the same limits (depth 10, major-allele fraction 0.90). Its
+its own assembly, with the same limits (depth 10, 90% of reads carry the assembly base). Its
 record MUST carry the flag `ont-only`, because ONT consensus errors that pass the mask
 enter `d`. Validation study 3 reviews this rule.
 
