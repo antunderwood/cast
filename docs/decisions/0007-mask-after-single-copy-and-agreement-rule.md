@@ -1,6 +1,6 @@
 # 0007. Apply the single-copy filter to the unmasked assembly, and mask bases that the reads do not support
 
-- Status: proposed (part 1 chosen by Ant for the Nanopore check on 2026-12-05; part 2 open)
+- Status: accepted (Ant, 2026-12-05: part 1 at 17:48 UTC, part 2 at 23:20 UTC)
 - Date: 2026-12-05
 - Deciders: Ant
 - Kind: scientific
@@ -22,12 +22,12 @@ The Nanopore platform check (`analysis/nanopore/`, 14 isolates from Hall et al. 
 
 ## Decision
 
-Proposed: option 3.
+Option 3.
 
 - SPEC 2.3: "The single-copy filter counts site identifiers in the assembly before the per-base mask. The mask then removes sites; it never makes a site single-copy."
 - SPEC 7.2: "every base with depth under 10, or where fewer than 90% of the reads that cover the base carry the assembly base, is set to N."
 
-Part 1 (filter order) is what Ant chose as the primary analysis of the Nanopore check. Part 2 (agreement rule) is a new finding and needs Ant's decision.
+Part 2 (agreement rule) was added after the results were seen (see `analysis/nanopore/LOG.md`). A second dataset, such as VALIDATION study 3, should confirm it.
 
 ## Consequences
 
