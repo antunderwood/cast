@@ -94,3 +94,4 @@ Scoping note: `docs/scoping/2026-12-04-reference-swap-study.md`. Decision record
 - 2026-12-04 20:48: the tracked task reached its 2 h limit during Campylobacter (16/22 done). Relaunched; finished runs are skipped.
 - Decision (Ant, 2026-12-04 21:32): keep all 150 sampled Enteritidis isolates in arm 2, although the run now ends about 08:00 UTC on 6 Dec.
 - 2026-12-04 22:48: the tracked task reached its 2 h limit during S. Bareilly (14 of 23 started or done). A prefetch of SRR498433 had an MD5 mismatch; the main loop retries it. Relaunched.
+- 2026-12-05 00:48: the tracked task reached its 2 h limit during Listeria (16 of 31 done). S. Bareilly finished with 23 of 23. Relaunched.
