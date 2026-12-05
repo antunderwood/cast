@@ -95,3 +95,12 @@ Scoping note: `docs/scoping/2026-12-04-reference-swap-study.md`. Decision record
 - Decision (Ant, 2026-12-04 21:32): keep all 150 sampled Enteritidis isolates in arm 2, although the run now ends about 08:00 UTC on 6 Dec.
 - 2026-12-04 22:48: the tracked task reached its 2 h limit during S. Bareilly (14 of 23 started or done). A prefetch of SRR498433 had an MD5 mismatch; the main loop retries it. Relaunched.
 - 2026-12-05 00:48: the tracked task reached its 2 h limit during Listeria (16 of 31 done). S. Bareilly finished with 23 of 23. Relaunched.
+
+## Arm 1, preliminary (2026-12-05 01:30 UTC; 3 of 4 sets, Listeria still mapping)
+
+- Scripts: `06_analyse_set.py SET work results/arms` per set, then `07_pool.py results/arms`. numpy 2.5.5 added to env `study` (lock updated; additions only). `06` asserts that its own d equals snp-dists for every pair and reference; the assertion passed for all 3 sets.
+- No isolate failed QC (E. coli 9, Campylobacter 22, S. Bareilly 23).
+- Pooled arm 1 (3 sets, 520 pairs), from `results/arms/summary.md`: t10 crossing 258 of 520 (0.496, 95% CI 0.345 to 0.675). t5 the same; t25 254. Negative control (T0 vs R0rot): 0 crossings at every threshold in every set. Core-only (robustness 2): t10 209, t25 90.
+- Pattern: pairs at 0 to 4 SNPs on T0 and T1 go to 9 to 36 on T2 and 40 to 140 on T3 (examples in `summary.json`, `crossing_pairs`). The crossings come from the T2 and T3 references, not from T0 vs T1.
+- Mechanism check, `08_inspect_pair.py` on 3 pairs (Bareilly SRR498397 vs SRR498399 on T2 and T3; Campylobacter SRR1993270 vs SRR1993271 on T3): 61 of 62, 111 of 111 and 43 of 43 differing sites have a no-call in one of the two isolates within 100 bp. The baseline for sites called in both is 0.15, 0.16 and 0.10. So the extra differences sit at the edges of uncalled blocks. This is 3 pairs only, not the whole set.
+- The coverage check (one-sided bound) does not catch most of these: for Bareilly at t10, 154 pairs cross and 0 are coverage-flagged. All crossing pairs carry the n flag (n spread over 5% across tiers).
