@@ -136,3 +136,4 @@ Scoping note: `docs/scoping/2026-12-04-reference-swap-study.md`. Decision record
 - Refutation criteria: not met in arm 2.
 - 2026-12-05 19:11: the tracked task reached its 2 h limit during the depth check (E. coli 7 of 9). Relaunched `09_full_depth.py` alone; finished runs are skipped.
 - 2026-12-05 21:11: depth check restarted after its 2 h limit (E. coli and S. Bareilly done; Listeria next).
+- 2026-12-05 23:12: depth check restarted after its 2 h limit (Listeria 25 of 31). Disk had 5.4 GB free. Freed 13 GB: deleted leftover arm 2 reads, the full-depth reads of E. coli and S. Bareilly (their depth check is done; ENA has them), and hard-linked identical reference copies again.
