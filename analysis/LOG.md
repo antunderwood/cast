@@ -104,3 +104,12 @@ Scoping note: `docs/scoping/2026-12-04-reference-swap-study.md`. Decision record
 - Pattern: pairs at 0 to 4 SNPs on T0 and T1 go to 9 to 36 on T2 and 40 to 140 on T3 (examples in `summary.json`, `crossing_pairs`). The crossings come from the T2 and T3 references, not from T0 vs T1.
 - Mechanism check, `08_inspect_pair.py` on 3 pairs (Bareilly SRR498397 vs SRR498399 on T2 and T3; Campylobacter SRR1993270 vs SRR1993271 on T3): 61 of 62, 111 of 111 and 43 of 43 differing sites have a no-call in one of the two isolates within 100 bp. The baseline for sites called in both is 0.15, 0.16 and 0.10. So the extra differences sit at the edges of uncalled blocks. This is 3 pairs only, not the whole set.
 - The coverage check (one-sided bound) does not catch most of these: for Bareilly at t10, 154 pairs cross and 0 are coverage-flagged. All crossing pairs carry the n flag (n spread over 5% across tiers).
+- 2026-12-05 02:48: the tracked task reached its 2 h limit during S. Enteritidis (11 of 150 done; Listeria finished 31 of 31). Relaunched.
+
+## Arm 1, all 4 sets (2026-12-05 03:00 UTC)
+
+- Listeria: 31 isolates; 1 excluded by QC (SRR1556289, depth 28.4x, under 30x). 30 pass, 435 pairs.
+- Pooled arm 1 (955 pairs), `07_pool.py results/arms`: t5 403 (0.422, CI 0.320 to 0.541); t10 497 (0.520, CI 0.407 to 0.655); t25 495 (0.518, CI 0.410 to 0.649). Negative control 0 at every threshold. With the excluded isolate: t10 502.
+- Robustness (1), leave-one-set-out t10: 0.488 to 0.548. Robustness (2), core-only t10: 450. Neither changes the headline by more than half. Robustness (3), full depth, is not run yet.
+- Refutation criteria: not met in arm 1 (rate is above the negative control and above 1%).
+- Interpretation note: the headline counts a crossing when any tier disagrees, and the T2 and T3 references drive most of it (see the preliminary section). The rate is a property of Snippy defaults with references at Mash 0.006 to 0.037, not of CAST.
