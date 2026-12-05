@@ -137,7 +137,12 @@ def main(set_name: str, workdir: Path) -> None:
 
     prefetched: dict[str, list[Path]] = {}
 
+    def done(run: str) -> bool:
+        return all((runs / k / run / "snps.aligned.fa").exists() for k in refs)
+
     def prefetch(i: int) -> None:
+        while i < len(iso) and done(iso[i][1]):  # do not fetch reads of finished isolates
+            i += 1
         if i < len(iso):
             try:
                 prefetched[iso[i][1]] = fetch(iso[i][1], reads / iso[i][1])
