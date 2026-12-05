@@ -144,6 +144,8 @@ def main(set_name: str, work: Path, outdir: Path) -> None:
         if not Path(f"{cp}.aln").exists():
             snippy_core(refs[t], [runs / t / r for r in passing], cp)
         Dcore[t] = snp_dists(Path(f"{cp}.aln"))
+        for ext in ("full.aln", "vcf"):  # disk space: only core.aln is used here
+            Path(f"{cp}.{ext}").unlink(missing_ok=True)
 
     real = [t for t in tiers if t != CTRL]
     rows = []
