@@ -1,8 +1,8 @@
-| Arm | t | Crossing / pairs | Rate (95% CI) | Neg. control | Core-only | All isolates |
-| --- | --- | --- | --- | --- | --- | --- |
-| arm1 | 5 | 403 / 955 | 0.4220 (0.3196 to 0.5410) | 0 | 380 | 408 |
-| arm1 | 10 | 497 / 955 | 0.5204 (0.4072 to 0.6551) | 0 | 450 | 502 |
-| arm1 | 25 | 495 / 955 | 0.5183 (0.4101 to 0.6485) | 0 | 321 | 500 |
+| Arm | t | Crossing / pairs | Rate (95% CI) | Neg. control | Core-only | All isolates | Edge mask (post hoc) |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| arm1 | 5 | 403 / 955 | 0.4220 (0.3196 to 0.5410) | 0 | 380 | 408 | 201 (0.2105 (0.1451 to 0.2930)) |
+| arm1 | 10 | 497 / 955 | 0.5204 (0.4072 to 0.6551) | 0 | 450 | 502 | 151 (0.1581 (0.0939 to 0.2380)) |
+| arm1 | 25 | 495 / 955 | 0.5183 (0.4101 to 0.6485) | 0 | 321 | 500 | 62 (0.0649 (0.0240 to 0.1138)) |
 
 | Set | t | Crossing | Neg. control | Coverage-flagged | Crossing and coverage-flagged | Crossing and n-flag | Max crossings, one isolate |
 | --- | --- | --- | --- | --- | --- | --- | --- |

@@ -8,7 +8,9 @@ For one set and each reference (real tiers T0 to T3, plus R0_rot):
      non-reference A/C/G/T and the other has no call ('-' or 'N').
   4. No-call length: positions where every isolate has no call; mean no-call
      length per isolate.
-  5. Robustness (2): snippy-core over QC-passing isolates; snp-dists on core.aln.
+  5. Post hoc edge mask (decided 2026-12-05): d and n over sites with no no-call
+     in either isolate within EDGE bp on either side.
+  6. Robustness (2): snippy-core over QC-passing isolates; snp-dists on core.aln.
 Per isolate: QC (depth, T0 fraction called, mash screen identity) and, per
 reference, fraction of reference called and SNP count.
 
@@ -32,6 +34,7 @@ REAL = ["T0_own", "T1_near", "T2_mid", "T3_far"]
 CTRL = "R0_rot"
 ACGT = np.frombuffer(b"ACGT", dtype=np.uint8)
 QC_DEPTH, QC_T0_CALLED, QC_SCREEN = 30.0, 0.90, 0.95
+EDGE = 100
 
 
 def read_fasta(p: Path) -> dict[str, bytes]:
@@ -73,6 +76,30 @@ def pairwise(aln: np.ndarray, ref: np.ndarray) -> tuple[np.ndarray, np.ndarray, 
     d = n - same
     bound = one + one.T
     return d.round().astype(np.int64), n.round().astype(np.int64), bound.round().astype(np.int64)
+
+
+def edge_masked(aln: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """Masked d and n: drop a site if either isolate has a no-call within EDGE bp.
+
+    The union of two dilated no-call masks equals the dilation of their union, so
+    a per-isolate dilated mask gives the pairwise rule exactly.
+    """
+    k = aln.shape[0]
+    usable = np.empty(aln.shape, dtype=bool)
+    kernel = np.ones(2 * EDGE + 1, dtype=np.int32)
+    for i in range(k):
+        nc = (~np.isin(aln[i], ACGT)).astype(np.int32)
+        usable[i] = np.convolve(nc, kernel, mode="same") == 0
+    n, same = np.zeros((k, k)), np.zeros((k, k))
+    for s in range(0, aln.shape[1], 200_000):
+        u = usable[:, s : s + 200_000]
+        a = aln[:, s : s + 200_000]
+        uf = u.astype(np.float64)
+        n += uf @ uf.T
+        for b in ACGT:
+            m = ((a == b) & u).astype(np.float64)
+            same += m @ m.T
+    return (n - same).round().astype(np.int64), n.round().astype(np.int64)
 
 
 def snp_dists(aln: Path) -> dict[tuple[str, str], int]:
@@ -126,7 +153,7 @@ def main(set_name: str, work: Path, outdir: Path) -> None:
     passing = [r for r in runs_ if diag[r]["qc_pass"]]
 
     # Per reference: alignment, d, n, bound, no-call, core.aln distances.
-    D, N, B, Dcore, refrows = {}, {}, {}, {}, []
+    D, N, B, Dcore, DM, NM, refrows = {}, {}, {}, {}, {}, {}, []
     for t in tiers:
         core = work / "core" / set_name / t
         core.parent.mkdir(parents=True, exist_ok=True)
@@ -141,6 +168,7 @@ def main(set_name: str, work: Path, outdir: Path) -> None:
         for (i, a), (j, c) in itertools.combinations(enumerate(runs_), 2):
             assert sd[(a, c)] == d[i, j], (t, a, c, sd[(a, c)], d[i, j])
         D[t], N[t], B[t] = d, n, b
+        DM[t], NM[t] = edge_masked(aln)
         called = np.isin(aln, ACGT)
         refrows.append({"tier": t, "length": int(aln.shape[1]),
                         "nocall_all": int((~called).all(axis=0).sum()),
@@ -161,6 +189,8 @@ def main(set_name: str, work: Path, outdir: Path) -> None:
             row[f"d_{t}"] = int(D[t][i, j])
             row[f"n_{t}"] = int(N[t][i, j])
             row[f"bound_{t}"] = int(B[t][i, j])
+            row[f"dmask_{t}"] = int(DM[t][i, j])
+            row[f"nmask_{t}"] = int(NM[t][i, j])
             k = (a, c) if (a, c) in Dcore[t] else (c, a)
             row[f"dcore_{t}"] = Dcore[t].get(k, "")
         ns = [row[f"n_{t}"] for t in real]

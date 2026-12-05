@@ -48,6 +48,7 @@
     "crossing_all_isolates": 4,
     "neg_control": 0,
     "core_only": 4,
+    "edge_mask_posthoc": 2,
     "coverage_flagged": 4,
     "crossing_and_coverage_flagged": 4,
     "crossing_and_n_flag": 4,
@@ -124,6 +125,7 @@
     "crossing_all_isolates": 4,
     "neg_control": 0,
     "core_only": 4,
+    "edge_mask_posthoc": 1,
     "coverage_flagged": 3,
     "crossing_and_coverage_flagged": 3,
     "crossing_and_n_flag": 4,
@@ -200,6 +202,7 @@
     "crossing_all_isolates": 4,
     "neg_control": 0,
     "core_only": 4,
+    "edge_mask_posthoc": 0,
     "coverage_flagged": 3,
     "crossing_and_coverage_flagged": 3,
     "crossing_and_n_flag": 4,
@@ -321,6 +324,7 @@
     "crossing_all_isolates": 100,
     "neg_control": 0,
     "core_only": 82,
+    "edge_mask_posthoc": 8,
     "coverage_flagged": 17,
     "crossing_and_coverage_flagged": 17,
     "crossing_and_n_flag": 100,
@@ -1933,6 +1937,7 @@
     "crossing_all_isolates": 100,
     "neg_control": 0,
     "core_only": 65,
+    "edge_mask_posthoc": 0,
     "coverage_flagged": 34,
     "crossing_and_coverage_flagged": 34,
     "crossing_and_n_flag": 100,
@@ -3545,6 +3550,7 @@
     "crossing_all_isolates": 78,
     "neg_control": 0,
     "core_only": 6,
+    "edge_mask_posthoc": 0,
     "coverage_flagged": 92,
     "crossing_and_coverage_flagged": 70,
     "crossing_and_n_flag": 78,
@@ -4843,6 +4849,7 @@
     "crossing_all_isolates": 154,
     "neg_control": 0,
     "core_only": 149,
+    "edge_mask_posthoc": 39,
     "coverage_flagged": 0,
     "crossing_and_coverage_flagged": 0,
     "crossing_and_n_flag": 154,
@@ -7011,6 +7018,7 @@
     "crossing_all_isolates": 154,
     "neg_control": 0,
     "core_only": 140,
+    "edge_mask_posthoc": 4,
     "coverage_flagged": 0,
     "crossing_and_coverage_flagged": 0,
     "crossing_and_n_flag": 154,
@@ -9179,6 +9187,7 @@
     "crossing_all_isolates": 172,
     "neg_control": 0,
     "core_only": 80,
+    "edge_mask_posthoc": 1,
     "coverage_flagged": 2,
     "crossing_and_coverage_flagged": 2,
     "crossing_and_n_flag": 172,
@@ -11642,6 +11651,7 @@
     "crossing_all_isolates": 150,
     "neg_control": 0,
     "core_only": 145,
+    "edge_mask_posthoc": 152,
     "coverage_flagged": 5,
     "crossing_and_coverage_flagged": 5,
     "crossing_and_n_flag": 145,
@@ -13684,6 +13694,7 @@
     "crossing_all_isolates": 244,
     "neg_control": 0,
     "core_only": 241,
+    "edge_mask_posthoc": 146,
     "coverage_flagged": 39,
     "crossing_and_coverage_flagged": 39,
     "crossing_and_n_flag": 239,
@@ -17042,6 +17053,7 @@
     "crossing_all_isolates": 246,
     "neg_control": 0,
     "core_only": 231,
+    "edge_mask_posthoc": 61,
     "coverage_flagged": 230,
     "crossing_and_coverage_flagged": 230,
     "crossing_and_n_flag": 241,
@@ -20471,6 +20483,15 @@
       0.51252
      ]
     },
+    "edge_mask_posthoc": {
+     "crossing": 201,
+     "pairs": 955,
+     "rate": 0.21047,
+     "ci95": [
+      0.14507,
+      0.29296
+     ]
+    },
     "leave_one_set_out": {
      "ecoli_1405WAEXK": {
       "crossing": 399,
@@ -20547,6 +20568,15 @@
       0.5974
      ]
     },
+    "edge_mask_posthoc": {
+     "crossing": 151,
+     "pairs": 955,
+     "rate": 0.15812,
+     "ci95": [
+      0.09388,
+      0.238
+     ]
+    },
     "leave_one_set_out": {
      "ecoli_1405WAEXK": {
       "crossing": 493,
@@ -20621,6 +20651,15 @@
      "ci95": [
       0.2398,
       0.44918
+     ]
+    },
+    "edge_mask_posthoc": {
+     "crossing": 62,
+     "pairs": 955,
+     "rate": 0.06492,
+     "ci95": [
+      0.02402,
+      0.11379
      ]
     },
     "leave_one_set_out": {

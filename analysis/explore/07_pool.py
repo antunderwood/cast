@@ -93,6 +93,7 @@ def main(outdir: Path) -> None:
                 "crossing_all_isolates": sum(crosses(r, real, "d_", t) for r in rows),
                 "neg_control": sum(crosses(r, ["T0_own", "R0_rot"], "d_", t) for r in rows_pass),
                 "core_only": sum(crosses(r, real, "dcore_", t) for r in rows_pass),
+                "edge_mask_posthoc": sum(crosses(r, real, "dmask_", t) for r in rows_pass),
                 "coverage_flagged": len(cov),
                 "crossing_and_coverage_flagged": sum(r in cov for r in cr),
                 "crossing_and_n_flag": sum(r["n_flag"] == "True" for r in cr),
@@ -121,19 +122,21 @@ def main(outdir: Path) -> None:
                 "neg_control": rate_with_ci(mats(sets, "d_", lambda r: ["T0_own", "R0_rot"], t)),
                 "all_isolates": rate_with_ci(mats(sets, "d_", lambda r: tiers_of(r, "d_"), t, passing=False)),
                 "core_only": rate_with_ci(mats(sets, "dcore_", lambda r: tiers_of(r, "dcore_"), t)),
+                "edge_mask_posthoc": rate_with_ci(mats(sets, "dmask_", lambda r: tiers_of(r, "dmask_"), t)),
                 "leave_one_set_out": {s: rate_with_ci(mats([x for x in sets if x != s], "d_", lambda r: tiers_of(r, "d_"), t))
                                       for s in sets} if len(sets) > 1 else {},
             }
         res["arms"][arm] = a
     json.dump(res, open(outdir / "summary.json", "w"), indent=1)
 
-    lines = ["| Arm | t | Crossing / pairs | Rate (95% CI) | Neg. control | Core-only | All isolates |", "| --- | --- | --- | --- | --- | --- | --- |"]
+    lines = ["| Arm | t | Crossing / pairs | Rate (95% CI) | Neg. control | Core-only | All isolates | Edge mask (post hoc) |", "| --- | --- | --- | --- | --- | --- | --- | --- |"]
     f = lambda r: f"{r['rate']:.4f} ({r['ci95'][0]:.4f} to {r['ci95'][1]:.4f})"
     for arm, a in res["arms"].items():
         for t in THRESHOLDS:
             h = a[f"t{t}"]
             lines.append(f"| {arm} | {t} | {h['headline']['crossing']} / {h['headline']['pairs']} | {f(h['headline'])} | "
-                         f"{h['neg_control']['crossing']} | {h['core_only']['crossing']} | {h['all_isolates']['crossing']} |")
+                         f"{h['neg_control']['crossing']} | {h['core_only']['crossing']} | {h['all_isolates']['crossing']} | "
+                         f"{h['edge_mask_posthoc']['crossing']} ({f(h['edge_mask_posthoc'])}) |")
     lines += ["", "| Set | t | Crossing | Neg. control | Coverage-flagged | Crossing and coverage-flagged | Crossing and n-flag | Max crossings, one isolate |",
               "| --- | --- | --- | --- | --- | --- | --- | --- |"]
     for s, e in res["sets"].items():
