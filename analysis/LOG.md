@@ -123,3 +123,4 @@ Scoping note: `docs/scoping/2026-12-04-reference-swap-study.md`. Decision record
 - 2026-12-05 11:11: the tracked task reached its 2 h limit during S. Enteritidis (87 of 150 done). Relaunched.
 - 2026-12-05 13:11: the tracked task reached its 2 h limit during S. Enteritidis (105 of 150 done). SRR1965742 failed its MD5 check after retries and was skipped; restarts retry it. `06` now ignores skipped.txt and counts an isolate when all its runs exist. Relaunched.
 - 2026-12-05 15:11: the tracked task reached its 2 h limit during S. Enteritidis (124 of 150 done; SRR1965742 retried and finished). Relaunched.
+- 2026-12-05 17:11: the tracked task reached its 2 h limit during S. Enteritidis (141 of 150 done). Relaunched. The same task now starts the full-depth run (`09_full_depth.py`, work/full) when arm 2 ends.
