@@ -119,9 +119,9 @@ def main(set_name: str, work: Path, outdir: Path) -> None:
     tiers = [t for t in REAL if t in refs] + [CTRL]
     out = outdir / set_name
     out.mkdir(parents=True, exist_ok=True)
-    skipped = {l.split("\t")[0] for l in open(runs / "skipped.txt")} if (runs / "skipped.txt").exists() else set()
-    iso = [(n, r) for n, r in man["isolates"]
-           if r not in skipped and all((runs / t / r / "snps.aligned.fa").exists() for t in tiers)]
+    # An isolate counts if every reference has a finished run. skipped.txt lists failed
+    # downloads; a later restart can retry them, so it is not used to exclude.
+    iso = [(n, r) for n, r in man["isolates"] if all((runs / t / r / "snps.aligned.fa").exists() for t in tiers)]
     runs_ = [r for _, r in iso]
     name = dict((r, n) for n, r in iso)
 
