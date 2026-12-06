@@ -149,3 +149,4 @@ Scoping note: `docs/scoping/2026-12-04-reference-swap-study.md`. Decision record
 
 - Three-axis review (engineering, plan faithfulness, science): /mnt/project-files/reviews/2026-12-06-reference-swap-code-review.md. Three scientific blockers: the headline equals the share of close pairs, not reference sensitivity; false SNPs on T1 to T3 are not shown against truth; the depth statement above was wrong (now corrected).
 - Engineering check after review: all 1,515 snps.aligned.fa files have the full reference length, so the restart risk had no effect.
+- 2026-12-06 01:40: started the recommended review follow-up while Ant's card is open: the 23 simulated isolates mapped to T0, T2 and T3 (set sim_bareilly_swap in 03). Truth distances do not depend on the reference, so any excess on T2 or T3 is false by construction. Post hoc, review-driven.
