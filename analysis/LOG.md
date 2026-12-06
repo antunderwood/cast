@@ -137,3 +137,10 @@ Scoping note: `docs/scoping/2026-12-04-reference-swap-study.md`. Decision record
 - 2026-12-05 19:11: the tracked task reached its 2 h limit during the depth check (E. coli 7 of 9). Relaunched `09_full_depth.py` alone; finished runs are skipped.
 - 2026-12-05 21:11: depth check restarted after its 2 h limit (E. coli and S. Bareilly done; Listeria next).
 - 2026-12-05 23:12: depth check restarted after its 2 h limit (Listeria 25 of 31). Disk had 5.4 GB free. Freed 13 GB: deleted leftover arm 2 reads, the full-depth reads of E. coli and S. Bareilly (their depth check is done; ENA has them), and hard-linked identical reference copies again.
+
+## Robustness (3): depth check at 100x (2026-12-06 01:00 UTC)
+
+- `09_full_depth.py work work/full`, then `06_analyse_set.py SET work/full results/full_depth` and `07_pool.py results/full_depth`. Same isolates and QC decisions as the 50x run.
+- Pooled arm 1 at 100x: t5 403 (0.422), t10 497 (0.520, CI 0.407 to 0.655), t25 474 (0.496). At 50x: 403, 497, 495. Negative control 0. The t10 headline does not change; it is not fragile under (1) to (3).
+- Post hoc edge mask at 100x: t10 176 (0.184), at 50x 151.
+- Biological reading: deeper sequencing does not rescue a distant reference. The false differences come from genome structure (regions that differ between lineages), not from low coverage.
