@@ -132,7 +132,7 @@ Scoping note: `docs/scoping/2026-12-04-reference-swap-study.md`. Decision record
 - S. Enteritidis: 150 isolates; 4 excluded by QC, all for depth under 30x (SRR3410208, SRR3585359, SRR3049783, SRR3049549). 146 pass, 10,585 pairs.
 - `07_pool.py results/arms`: t5 3,606 (0.341, CI 0.254 to 0.431); t10 4,199 (0.397, CI 0.312 to 0.486); t25 6,555 (0.619, CI 0.515 to 0.731). Negative control 0 at every threshold. With excluded isolates, t10 4,258 of 11,175. Core-only t10 4,438. Post hoc edge mask t10 2,695 (0.255, CI 0.199 to 0.310); t25 377.
 - Median pairwise d per reference: T0 15, T1 15, T2 (S. Dublin) 39, T3 (S. Poona) 103.
-- Context (one-off count from `pairs.tsv`, QC-passing pairs): every pair with min d <= 10 crosses at t10 (4,199 of 4,199). T0 vs T1 alone (Mash 0.0010): 38 crossings at t10 (0.36% of pairs). T0 to T2: 4,153.
+- Context (one-off count from `pairs.tsv`, QC-passing pairs): every pair with min d <= 10 crosses at t10 (4,199 of 4,199). T0 vs T1 alone (Mash 0.0010): 38 crossings at t10 (0.36% of pairs). T0, T1 and T2 together: 4,153 (T0 vs T2 alone: 4,118, from the review).
 - Refutation criteria: not met in arm 2.
 - 2026-12-05 19:11: the tracked task reached its 2 h limit during the depth check (E. coli 7 of 9). Relaunched `09_full_depth.py` alone; finished runs are skipped.
 - 2026-12-05 21:11: depth check restarted after its 2 h limit (E. coli and S. Bareilly done; Listeria next).
@@ -143,4 +143,9 @@ Scoping note: `docs/scoping/2026-12-04-reference-swap-study.md`. Decision record
 - `09_full_depth.py work work/full`, then `06_analyse_set.py SET work/full results/full_depth` and `07_pool.py results/full_depth`. Same isolates and QC decisions as the 50x run.
 - Pooled arm 1 at 100x: t5 403 (0.422), t10 497 (0.520, CI 0.407 to 0.655), t25 474 (0.496). At 50x: 403, 497, 495. Negative control 0. The t10 headline does not change; it is not fragile under (1) to (3).
 - Post hoc edge mask at 100x: t10 176 (0.184), at 50x 151.
-- Biological reading: deeper sequencing does not rescue a distant reference. The false differences come from genome structure (regions that differ between lineages), not from low coverage.
+- Biological reading: deeper sequencing does not rescue a distant reference at t10. CORRECTION (2026-12-06, after review): an earlier version of this line said the differences do not come from low coverage. That is wrong. Close-pair inflation falls at 100x (Listeria T3 median 181 to 129; Campylobacter T2 13 to 8), but stays above t, so the crossing count does not change. Snippy writes the reference base wherever MAPQ-60 depth is 10 or more and no variant passes, so a missed variant call appears as a reference call. Depth and mapping quality near divergent regions decide where that happens.
+
+## Review (2026-12-06)
+
+- Three-axis review (engineering, plan faithfulness, science): /mnt/project-files/reviews/2026-12-06-reference-swap-code-review.md. Three scientific blockers: the headline equals the share of close pairs, not reference sensitivity; false SNPs on T1 to T3 are not shown against truth; the depth statement above was wrong (now corrected).
+- Engineering check after review: all 1,515 snps.aligned.fa files have the full reference length, so the restart risk had no effect.
