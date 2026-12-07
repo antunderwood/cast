@@ -1,30 +1,26 @@
 name: ci
 
+# Linux on every push to main and every PR. macOS arm64 only on demand: run this
+# workflow by hand (Actions, ci, Run workflow) and both platforms run (Ant,
+# 2026-12-07). Rule 7 of spec issue #7: both check the same recorded profile
+# bytes (tests/determinism.rs), so one green macOS run shows the two match.
 on:
   push:
     branches: [main]
   pull_request:
+  workflow_dispatch:
 
 permissions:
   contents: read
 
 jobs:
   test:
-    # Rule 7 of spec issue #7: the same profile bytes on Linux x86_64 and macOS
-    # arm64. Both jobs check the same recorded file hashes (tests/determinism.rs).
-    name: ${{ matrix.name }}
+    name: ${{ matrix.os == 'macos-latest' && 'macOS arm64 tests' || 'Linux tests' }}
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - name: Linux tests
-            os: ubuntu-latest
-            arch: x86_64
-          - name: macOS arm64 tests
-            # macos-latest is arm64; the Platform step checks it.
-            os: macos-latest
-            arch: arm64
+        os: ${{ fromJSON(github.event_name == 'workflow_dispatch' && '["ubuntu-latest", "macos-latest"]' || '["ubuntu-latest"]') }}
     steps:
       - uses: actions/checkout@v4
       - name: Rust toolchain
@@ -34,7 +30,8 @@ jobs:
       - name: Platform
         run: |
           uname -sm
-          test "$(uname -m)" = "${{ matrix.arch }}"
+          # macos-latest must be arm64 and ubuntu-latest x86_64.
+          test "$(uname -m)" = "${{ matrix.os == 'macos-latest' && 'arm64' || 'x86_64' }}"
       - name: Format
         run: cargo fmt --check
       - name: Lint
