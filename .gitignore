@@ -44,3 +44,6 @@ data/raw/
 analysis/explore/work/
 analysis/explore/results/**/core.*
 __pycache__/
+
+# Python caches
+__pycache__/
