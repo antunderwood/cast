@@ -61,6 +61,15 @@ A site occurrence MUST be discarded if:
   identifiers in the assembly before the per-base mask (7.2). The mask then removes
   sites; it never makes a site single-copy (record 0007).
 
+Masked and unsupported positions are absent, never imputed. A profile holds only
+bases that the isolate's own data support. An implementation MUST NOT fill a base
+that lacks support (N, an IUPAC code, or a base the per-base mask in 7.2 removed)
+with a base from a reference, another isolate or a consensus. Each window that holds
+such a base is discarded, so the site is absent from the profile and from `n` for
+every comparison with that isolate. An absent site MUST NOT count as a match.
+Reason: a filled base hides a real difference as a match, so it can join two
+isolates that differ (reference-swap study, `analysis/LOG.md`).
+
 ### 2.4 Profiles
 
 A **profile** is the set of `(site identifier, canonical allele)` pairs surviving the
