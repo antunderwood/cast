@@ -57,8 +57,9 @@ Positions part, not hashed:
 | 8 x S | per site, same order: contig index from 0 in the input file (u32), then the 0-based offset of the site in that contig (u32) |
 
 Nothing follows the positions part. A reader refuses a file with a wrong magic, a
-k that is even or outside 3 to 31, a site count that does not fit the file size,
-an identifier wider than `2(k - 1)` bits, sites out of order, or extra bytes. The
+spec version that the reader does not support (issue 27), a k that is even or
+outside 3 to 31, a site count that does not fit the file size, an identifier
+wider than `2(k - 1)` bits, sites out of order, or extra bytes. The
 writer writes to a temporary file and renames it, so a stopped run leaves no
 half-written profile.
 

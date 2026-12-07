@@ -430,7 +430,11 @@ proptest! {
 }
 
 /// Rule 10 on the command line: a different k or spec version is refused before
-/// anything is printed, whichever input is the odd one, and both values are named.
+/// anything is printed, whichever input is the odd one. For k, both values are
+/// named. Since issue 27, a profile of a spec version that this build does not know
+/// is refused when it is read, so that refusal names the version found and the
+/// version this build supports. Two profiles that both carry the unknown version
+/// are refused too (before issue 27 they were compared).
 #[test]
 fn dist_refuses_mixed_k_or_version() {
     let dir = out_dir("refuse");
@@ -442,7 +446,10 @@ fn dist_refuses_mixed_k_or_version() {
 
     // The same profile under another version: record 0010 puts an 8-byte magic,
     // a 1-byte length and then the version string at the start of the file.
-    let other = format!("{SPEC_VERSION}0");
+    // "cast:2" does not contain "cast:1", so the checks below cannot pass by a
+    // substring match.
+    let other = "cast:2".to_string();
+    assert!(!other.contains(SPEC_VERSION));
     let bytes = fs::read(&f31).unwrap();
     let vlen = bytes[8] as usize;
     assert_eq!(&bytes[9..9 + vlen], SPEC_VERSION.as_bytes());
@@ -452,23 +459,34 @@ fn dist_refuses_mixed_k_or_version() {
     changed.extend_from_slice(&bytes[9 + vlen..]);
     let fv = dir.join("a_other_version.castp");
     fs::write(&fv, changed).unwrap();
-    let pv = cast::read_profile(&fv).unwrap();
-    assert_eq!(pv.spec_version(), other);
-    assert_eq!(
-        distance(&p31, &pv).unwrap_err(),
-        VersionError::SpecVersion {
-            a: SPEC_VERSION.to_string(),
-            b: other.clone()
+    match cast::read_profile(&fv) {
+        Err(cast::CastIoError::UnsupportedSpecVersion {
+            found, supported, ..
+        }) => {
+            assert_eq!(found, other);
+            assert_eq!(supported, SPEC_VERSION);
         }
-    );
+        x => panic!("profile of version {other} was not refused on read: {x:?}"),
+    }
+
+    // Both inputs carry the unknown version: still refused.
+    let out = run(&[&fv, &fv]);
+    assert!(!out.status.success());
+    assert!(out.stdout.is_empty());
+    let err = String::from_utf8_lossy(&out.stderr);
+    let named = [
+        format!("spec version \"{other}\" is not supported"),
+        format!("(supported: {SPEC_VERSION})"),
+    ];
+    assert!(named.iter().all(|s| err.contains(s.as_str())), "{err}");
 
     let cases: [(&PathBuf, [String; 2]); 2] = [
         (&f21, ["31 and 21".to_string(), "21 and 31".to_string()]),
         (
             &fv,
             [
-                format!("{SPEC_VERSION} and {other}"),
-                format!("{other} and {SPEC_VERSION}"),
+                format!("spec version \"{other}\" is not supported"),
+                format!("(supported: {SPEC_VERSION})"),
             ],
         ),
     ];
@@ -486,7 +504,14 @@ fn dist_refuses_mixed_k_or_version() {
                 "printed before the refusal: {order:?}"
             );
             let err = String::from_utf8_lossy(&out.stderr);
-            assert!(names.iter().any(|s| err.contains(s.as_str())), "{err}");
+            // k: both values in either order. Version: the found and the supported
+            // version, both.
+            let ok = if *odd == &fv {
+                names.iter().all(|s| err.contains(s.as_str()))
+            } else {
+                names.iter().any(|s| err.contains(s.as_str()))
+            };
+            assert!(ok, "{err}");
         }
     }
 }

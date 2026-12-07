@@ -54,5 +54,5 @@ with open(f"{sim}/poc_close_clonal.tsv", "w") as fh:
 PY
 
 cd "$root"
-CAST_SIM_DIR="$sim" cargo test --release --test parity_poc -- --ignored --nocapture --test-threads 1
+CAST_SIM_DIR="$sim" cargo test --locked --release --test parity_poc -- --ignored --nocapture --test-threads 1
 echo "run_parity.sh: ${SECONDS} s" >&2
