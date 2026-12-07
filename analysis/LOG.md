@@ -186,3 +186,5 @@ Real S. Bareilly (python -I 06_analyse_set.py bareilly_1203NYJAP work/supref res
 - Mean REF positions dropped per isolate: T0 15,184; T2 17,933; T3 17,950; R0_rot 15,386. Median n per pair falls by about 25,000 (0.5%).
 - d change vs main run: T0 median 0 (-3 to 0); T2 median -47 (-121 to -17); T3 median -83 (-175 to -36).
 - Close pairs excluded at t10: T2 12/154 (was 154/154), shift median +3 (0 to 12); T3 80/154 (was 154/154), shift median +10.5 (0 to 266). Joined on tier: 0. R0_rot crossings: 0.
+
+Open item (2026-12-07, Ant): one real S. Bareilly pair, SRR498403 vs SRR498442, has d = 0 on T0_own and d = 266 on T3_far (n = 4,073,956) after the read-support rule. The cause is not known. Not investigated in this study. The residual false SNPs on T2 and T3 after the rule are also not explained.
