@@ -1,7 +1,8 @@
 //! Parity with the Python PoC on the simulated set (ticket 5, #15).
 //!
-//! Spec issue #7, independent check 2 (tolerance 0) and check 3 (reported, not a
-//! gate), and rule 5 (contig order and strand do not change the profile hash).
+//! Spec issue #7, independent check 2 (tolerance 0) and check 3 (three bounds gated,
+//! issue 32; the rest reported), and rule 5 (contig order and strand do not change
+//! the profile hash).
 //!
 //! Expected values: tests/expected/m1/sim_profiles.tsv and sim_pairs.tsv, recorded
 //! from `poc/cast.py` in ticket 1 and signed off by Ant on issue 11. The accuracy
@@ -28,6 +29,19 @@ use std::fmt::Write as _;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
+
+/// Accuracy gate on the clonal pairs (issue 32): the largest d above the truth,
+/// and the largest d below it, that are allowed. Today both are 0 and 1: for the
+/// PoC in poc/results.json (`cast_close_clonal_raw`), for this tool in the table
+/// that scripts/run_parity.sh prints.
+const MAX_OVER: i64 = 0;
+const MAX_UNDER: i64 = 1;
+/// Accuracy gate (issue 32, Ant 2026-12-07): the largest total of lost SNPs,
+/// sum over the clonal pairs of (truth minus d) where d is below the truth.
+/// Today 39: 39 pairs each 1 below. It is a ratchet on today's value, not a
+/// biological tolerance. The run is deterministic, so a margin hides only real
+/// loss. The unit is pair losses, not SNP sites: the 39 come from 3 true SNPs.
+const MAX_UNDER_TOTAL: i64 = 39;
 
 const ROOT: &str = env!("CARGO_MANIFEST_DIR");
 const K: usize = 31;
@@ -216,18 +230,36 @@ fn rule_5_on_simulated_assemblies() {
     }
 }
 
-/// Spec check 3, a report and not a gate: CAST d against the simulated truth.
+/// Spec check 3: CAST d against the simulated truth. Gated on three bounds (Ant,
+/// 2026-12-07, issue 32); everything else is a report.
 ///
 /// Main table: clonal pairs with at most 50 true SNPs and no recombinant isolate,
-/// as in poc/analyse.py, printed next to poc/results.json. Also reported:
-/// threshold calls on those pairs, recombinant pairs (milestone 1 has no
-/// recombination filter), and lab B assemblies against lab A.
+/// lab A assemblies, as in poc/analyse.py, printed next to poc/results.json. The
+/// truth is `pan` in truth.json: substitutions in the sequence both isolates
+/// carry, written by the simulator (poc/sim.py), not by the profile or distance
+/// code. The gate, checked after all tables are printed, on these pairs:
+/// - no pair has d above the true distance (`MAX_OVER`). A higher d is a false
+///   SNP, which can split a true outbreak case off. Lab A has no assembly errors
+///   and identical IS copies, so on this set the bound catches code faults only,
+///   not real-data overcount (assembly errors, diverged repeats).
+/// - no pair has d more than `MAX_UNDER` below the truth. A lower d is lost real
+///   SNPs, which can link isolates that are not close. Today 39 pairs are 1 below
+///   (set `MAX_UNDER` to 0 to list them). The review of issue 32 traced them to 3
+///   SNPs within 15 bp of a contig end, whose flanks the assembly does not hold.
+/// - the total undercount, sum of (truth minus d) over pairs below the truth, is
+///   at most `MAX_UNDER_TOTAL`. This catches a change that loses a SNP in many
+///   pairs while each pair stays only 1 below, which the bound above passes.
+///
+/// A change to the code and to the expected values in one PR is still caught. A
+/// change that improves accuracy passes. Also reported: threshold calls on those
+/// pairs, recombinant pairs (milestone 1 has no recombination filter), and lab B
+/// assemblies against lab A (not gated).
 ///
 /// scripts/run_parity.sh flattens truth.json and results.json into two TSV files
 /// in CAST_SIM_DIR (Python standard library only), so no JSON reader is needed.
 #[test]
 #[ignore = "needs the simulated set: scripts/run_parity.sh"]
-fn report_accuracy_against_the_simulated_truth() {
+fn accuracy_gate_against_the_simulated_truth() {
     let dir = sim_dir();
     let profiles = sim_profiles();
     let d = |a: &str, b: &str| distance(&profiles[a], &profiles[b]).unwrap().d as i64;
@@ -289,7 +321,13 @@ fn report_accuracy_against_the_simulated_truth() {
         .into_iter()
         .map(|r| (r[0].clone(), r[1].clone()))
         .collect();
-    eprintln!("\nREPORT, not a gate. Lab A pairs with at most 50 true SNPs, no recombinant.");
+    eprintln!(
+        "\nLab A pairs with at most 50 true SNPs, no recombinant. Gated: max_over <= {MAX_OVER},"
+    );
+    eprintln!(
+        "max_under <= {MAX_UNDER}, total undercount <= {MAX_UNDER_TOTAL}. The rest of this\n\
+         table and the tables below are a report."
+    );
     eprintln!("This set has no assembly errors in lab A and no diverged repeats, so an");
     eprintln!("overcount cannot happen here; the table inherits the PoC's answers.");
     eprintln!("measure\trust\tpoc");
@@ -350,4 +388,32 @@ fn report_accuracy_against_the_simulated_truth() {
         }
     }
     eprintln!("change in d to clonal neighbours (lab B minus lab A): {shift:?}");
+
+    // The gate (issue 32), after the report so that a failure still prints it.
+    let over: Vec<String> = clonal
+        .iter()
+        .filter(|c| c.3 - c.2 > MAX_OVER)
+        .map(|c| format!("{} {}: truth {}, d {}", c.0, c.1, c.2, c.3))
+        .collect();
+    let under: Vec<String> = clonal
+        .iter()
+        .filter(|c| c.2 - c.3 > MAX_UNDER)
+        .map(|c| format!("{} {}: truth {}, d {}", c.0, c.1, c.2, c.3))
+        .collect();
+    let under_total: i64 = clonal.iter().map(|c| (c.2 - c.3).max(0)).sum();
+    eprintln!("total undercount on these pairs: {under_total} (gate: <= {MAX_UNDER_TOTAL})");
+    // At most 20 pairs per bound in the message; the counts are exact.
+    let first = |v: &[String]| v.iter().take(20).cloned().collect::<Vec<_>>().join("\n");
+    assert!(
+        over.is_empty() && under.is_empty() && under_total <= MAX_UNDER_TOTAL,
+        "accuracy gate failed on clonal pairs (issue 32).\n\
+         d above truth by more than {MAX_OVER} (false SNPs, risk of a false split): {}\n{}\n\
+         d below truth by more than {MAX_UNDER} (lost SNPs, risk of a false link): {}\n{}\n\
+         total undercount {under_total}, allowed {MAX_UNDER_TOTAL} (lost SNPs over many pairs, \
+         risk of false links)",
+        over.len(),
+        first(&over),
+        under.len(),
+        first(&under)
+    );
 }
