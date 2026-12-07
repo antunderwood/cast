@@ -73,7 +73,9 @@ spec version and k before it writes anything.
 Reference construction of the hash, in Python, from a list of (site_id, allele)
 pairs. It shares no code with the Rust crate. It is also in
 `scripts/profile_hash.py`; `tests/feedback_m1.rs` uses the hashes it gives for
-`tests/expected/m1/tiny_profile_{a,b,c}.tsv`.
+`tests/expected/m1/tiny_profile_{a,b,c}.tsv`. Since issue 31 the version is
+`cast:1-dev.N` until the first release; the script's default follows
+`SPEC_VERSION`, and the `cast:1` below is the value when this record was written.
 
 ```python
 import hashlib, struct

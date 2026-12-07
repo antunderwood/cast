@@ -17,9 +17,18 @@ use std::process::{Command, Output};
 const ROOT: &str = env!("CARGO_MANIFEST_DIR");
 
 // python3 scripts/profile_hash.py tests/expected/m1/tiny_profile_{a,b,c}.tsv
-const HASH_A: &str = "3016d05f14a386c6ab6e65a55f7e86a0b774ad8827df9f90eac1ead24f7ee75f";
-const HASH_B: &str = "6c9934302fc5a82f3102e01d8b392e2f04c63d515a7c186b8d9e0fd5ff8c67a1";
-const HASH_C: &str = "1c547f48be5cb4906976a57d0cd1440d6eef3f254127f44c3eba873df0c7d30e";
+// Spec version cast:1-dev.1 (issue 31). If these fail after a code change, see
+// the module comment of tests/determinism.rs: raise N, do not just record anew.
+const HASH_A: &str = "c87d65cd777c17fc74952c9b13d10ddca36dc5980736c2591a0bf7825bafc122";
+const HASH_B: &str = "c2cc638a9b75662b1fbac7e5ba77dda0bad9c091c26bcf2d7ba74a9d8526dcf5";
+const HASH_C: &str = "8ad7f68adb4c9888d39c3d8dcc35c78e521797db5d442ab17b2526f3d6c70f41";
+
+/// Added to every hash failure (issue 31).
+const BUMP: &str = "If the profile changed on purpose: raise N in SPEC_VERSION \
+                    (cast:1-dev.N, src/lib.rs) by 1, change docs/SPEC.md section 1 \
+                    and the default in scripts/profile_hash.py to match, then \
+                    record the new hashes. Do not record new hashes under the old N \
+                    (scripts/check_version_bump.sh fails in CI).";
 
 fn test_file(name: &str) -> PathBuf {
     Path::new(ROOT).join("tests/test-files/m1").join(name)
@@ -103,7 +112,8 @@ fn profile_sites_match_ticket_1() {
             expected_sites(name),
             "{name}.fa: (site_id, allele) set"
         );
-        assert_eq!(p.spec_version(), "cast:1");
+        // A literal on purpose: a bump of N must be noticed here too (issue 31).
+        assert_eq!(p.spec_version(), "cast:1-dev.1");
         assert_eq!(p.k(), 31);
     }
 }
@@ -127,7 +137,7 @@ fn profile_prints_hash_and_window_counts() {
     ];
     for (name, hash, counts) in cases {
         let (_, kv) = profile("counts", name);
-        assert_eq!(kv["profile_hash"], hash, "{name}.fa profile hash");
+        assert_eq!(kv["profile_hash"], hash, "{name}.fa profile hash. {BUMP}");
         for (k, v) in keys.iter().zip(counts) {
             assert_eq!(kv[*k], v.to_string(), "{name}.fa {k}");
         }
@@ -192,7 +202,7 @@ fn gzip_input_gives_the_same_profile() {
         .unwrap();
     enc.finish().unwrap();
     let (_, kv) = profile_file("gzip", &gz, "a_gz");
-    assert_eq!(kv["profile_hash"], HASH_A);
+    assert_eq!(kv["profile_hash"], HASH_A, "{BUMP}");
 }
 
 #[test]
@@ -214,9 +224,9 @@ fn dist_reports_all_pairs_with_d_and_n() {
     let ab = expected("tiny_pairs.tsv");
     assert!(ab.contains("a.fa\tb.fa\t2\t147\n"));
     let want = [
-        format!("cast:1\t{HASH_A}\t{HASH_B}\t2\t147\t13605.442"),
-        format!("cast:1\t{HASH_A}\t{HASH_C}\t0\t0\tNA"),
-        format!("cast:1\t{HASH_B}\t{HASH_C}\t0\t0\tNA"),
+        format!("cast:1-dev.1\t{HASH_A}\t{HASH_B}\t2\t147\t13605.442"),
+        format!("cast:1-dev.1\t{HASH_A}\t{HASH_C}\t0\t0\tNA"),
+        format!("cast:1-dev.1\t{HASH_B}\t{HASH_C}\t0\t0\tNA"),
     ];
     assert_eq!(
         &lines[1..],
@@ -231,7 +241,10 @@ fn dist_of_a_profile_with_itself() {
     let stdout = cast(&["dist", s, s]);
     let row = stdout.lines().nth(1).unwrap();
     // Rule 1: d = 0 and n = the site count (201, hand count).
-    assert_eq!(row, format!("cast:1\t{HASH_A}\t{HASH_A}\t0\t201\t0.000"));
+    assert_eq!(
+        row,
+        format!("cast:1-dev.1\t{HASH_A}\t{HASH_A}\t0\t201\t0.000")
+    );
 }
 
 #[test]
@@ -281,4 +294,22 @@ fn contigs_shorter_than_k_give_no_sites() {
     let (_, kv) = profile_file("short", &fa, "short");
     assert_eq!(kv["windows"], "0");
     assert_eq!(kv["sites"], "0");
+}
+
+/// Issue 31: the reference hash script, SPEC 1 and the crate use one version
+/// string, so the hashes above, printed by the script, are for the version this
+/// build writes.
+#[test]
+fn profile_hash_script_and_spec_use_this_spec_version() {
+    let v = cast::SPEC_VERSION;
+    let script = fs::read_to_string(Path::new(ROOT).join("scripts/profile_hash.py")).unwrap();
+    assert!(
+        script.contains(&format!("version=\"{v}\"")),
+        "scripts/profile_hash.py: the default version is not {v}. {BUMP}"
+    );
+    let spec = fs::read_to_string(Path::new(ROOT).join("docs/SPEC.md")).unwrap();
+    assert!(
+        spec.contains(&format!("The current value is `{v}`.")),
+        "docs/SPEC.md section 1 does not give {v} as the current value. {BUMP}"
+    );
 }

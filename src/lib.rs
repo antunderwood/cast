@@ -21,8 +21,12 @@ pub use profile::{
     SitePosition, WindowCounts,
 };
 
-/// Spec version written into every profile (docs/SPEC.md section 1).
-pub const SPEC_VERSION: &str = "cast:1";
+/// Spec version written into every profile (docs/SPEC.md section 1). Until the
+/// first release it is `cast:1-dev.N` (issue 31). Raise N by 1 in the same change
+/// as any change that can change a profile: its sites, alleles, hash or layout.
+/// The pinned profile hashes in tests/determinism.rs and tests/feedback_m1.rs
+/// then fail; record the new values there (the version is part of the hash).
+pub const SPEC_VERSION: &str = "cast:1-dev.1";
 
 /// Default k-mer length: 15-base flanks either side of the site (docs/SPEC.md 2.1).
 pub const DEFAULT_K: usize = 31;

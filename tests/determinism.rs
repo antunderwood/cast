@@ -14,6 +14,15 @@
 //!   tests/expected/m1/sim_profiles.tsv. The profile hash and file SHA-256 were
 //!   recorded from this crate on Linux on 2026-12-07.
 //!
+//! All hashes are for spec version `cast:1-dev.1` (issue 31); the version string
+//! is part of both. If a hash here fails after a change to the code, the change
+//! alters profiles: raise N in SPEC_VERSION (src/lib.rs) and in docs/SPEC.md
+//! section 1, update the default in scripts/profile_hash.py, and record the new
+//! hashes. Do not record new hashes under the old N: on a PR, CI runs
+//! scripts/check_version_bump.sh, which refuses a changed hash without N + 1.
+//! The hashes catch only changes that these inputs show; a rule change that no
+//! input here reaches (for example very short contigs or long repeats) passes.
+//!
 //! The simulated assemblies are not in the repository. CI writes them with
 //! `python3 poc/sim.py <dir>` and sets CAST_SIM_DIR; locally run
 //! `CAST_SIM_DIR=<dir> cargo test --release --test determinism -- --include-ignored`.
@@ -28,23 +37,30 @@ use std::process::Command;
 const ROOT: &str = env!("CARGO_MANIFEST_DIR");
 const THREADS: [&str; 2] = ["1", "8"];
 
+/// Added to every hash failure (issue 31).
+const BUMP: &str = "If the profile changed on purpose: raise N in SPEC_VERSION \
+                    (cast:1-dev.N, src/lib.rs) by 1, change docs/SPEC.md section 1 \
+                    and the default in scripts/profile_hash.py to match, then \
+                    record the new hashes. Do not record new hashes under the old N \
+                    (scripts/check_version_bump.sh fails in CI).";
+
 /// (input, profile hash, SHA-256 of the whole profile file).
 const TINY: [(&str, &str, &str); 3] = [
     (
         "a",
         // python3 scripts/profile_hash.py tests/expected/m1/tiny_profile_a.tsv
-        "3016d05f14a386c6ab6e65a55f7e86a0b774ad8827df9f90eac1ead24f7ee75f",
-        "5437267fbd81ca9502addf4fca01380323e81d7698a5f08e2b1bee451c37bbff",
+        "c87d65cd777c17fc74952c9b13d10ddca36dc5980736c2591a0bf7825bafc122",
+        "9772eaf78068fccfb2adb3264ec0f8c50913c708d5aed1066e64f1e258500789",
     ),
     (
         "b",
-        "6c9934302fc5a82f3102e01d8b392e2f04c63d515a7c186b8d9e0fd5ff8c67a1",
-        "5f794f4cef80e50278f473c5a3ba025645b594a474011d1adb4f378218126d18",
+        "c2cc638a9b75662b1fbac7e5ba77dda0bad9c091c26bcf2d7ba74a9d8526dcf5",
+        "9e867ed018703624da772a36f175b89dafbfbf1283756e301ad8829f0b0a0b9a",
     ),
     (
         "c",
-        "1c547f48be5cb4906976a57d0cd1440d6eef3f254127f44c3eba873df0c7d30e",
-        "da6d5898643dcbb1411a48b8073d9eb8800aeb843f52436b8b0d84a8cba53e4d",
+        "8ad7f68adb4c9888d39c3d8dcc35c78e521797db5d442ab17b2526f3d6c70f41",
+        "7bbe3d2faba785de53eeb4901c1948602c23c6f4828a26225c73c2a0bab99fdb",
     ),
 ];
 
@@ -53,28 +69,28 @@ const TINY: [(&str, &str, &str); 3] = [
 const SIM: [(&str, &str, &str); 5] = [
     (
         "L1_bg0@labA",
-        "9fe06fded2c0f759a33d1f80e1ba63baa8038312148a54bd1f929dfa8b438a5e",
-        "c5f298202c808a7dab1749f05a87595441658b7ca070b1ba8dbd6e4aeeb20565",
+        "e13dd34550c118df6d6d51409cbc6d94438536379395b247b15274503b371444",
+        "5bee72af8a0ad7659558d80b5ddea38d87d3afe7bff9d9f33e70192fbaa4fff7",
     ),
     (
         "L3_bg1@labA",
-        "de94b34b5d898e8a46af8f9cce40a8bddf7b8d380cf7e04efda166b4e12fa666",
-        "2bf3cc5280520160a230f5ea1e0ddd623c0e7b2be8e8db41079e4bad75ea953e",
+        "f5c31f46e047881b1b8d43727e631184a954c5bb2d7f51172dafba8ba876c4a9",
+        "c301d2fe090f32c445a06c5d8a73aedab176004908853981129745f749e3e9d3",
     ),
     (
         "OB00@labA",
-        "bdeeb55a7b7cf193925c762b5592116f61b4282f42ff66b7425368c11b6e6566",
-        "c400ee60a606bb90117976b40f9f2cdefe542a2c3b2699ba4ef7f9212efbd133",
+        "88c70db82d5ee76f7b09e09ff62c050feeaee6d3207458a68e760bc46fc98878",
+        "a0b5c697dda16fd3a58c5271849d799169ed4c8e915aca0fe9d8e5853c682e74",
     ),
     (
         "OB00@labB",
-        "61e1f0ed699d91d9fe8b6cae2478d314e848b7fa17c768952d830941e88e3734",
-        "c6220a12a3971ce56299b7e30c86469f1f307eff85e243b557c427ec612e31f6",
+        "65458143f455aeaeb623444c6f6fde73eec88ec7c07f1be216302073579bd8ac",
+        "97e8dab2bdb1f4d630dd276eb9e359ba6af03d3cb31e4a0b8874611737d8add7",
     ),
     (
         "OB05@labA",
-        "acc2b8a90254f54914a0a427e2e072b5bb94b32455dce6e0001b97e02a4f064b",
-        "9c95f9590cbd8ac9ffda8b07ed37906f017698a3feb3fb24551976654153c555",
+        "90b097502a11b39a1837d6fff7a9669a9e5ebab2f56f8bf0ab79bc5059810ee0",
+        "b22d6776ae9c8840f79f266e12450e548b0d9e855d009c3ef0c6f634f896171c",
     ),
 ];
 
@@ -135,7 +151,7 @@ fn tiny_files_give_the_recorded_bytes() {
             assert_eq!(
                 got,
                 (hash.to_string(), file_sha.to_string()),
-                "{name}, {t} threads"
+                "{name}, {t} threads. {BUMP}"
             );
         }
     }
@@ -178,7 +194,7 @@ fn simulated_assemblies_give_the_recorded_bytes() {
             assert_eq!(
                 got,
                 (hash.to_string(), file_sha.to_string()),
-                "{name}, {t} threads"
+                "{name}, {t} threads. {BUMP}"
             );
         }
     }
@@ -197,7 +213,7 @@ fn simulated_assemblies_give_the_recorded_bytes() {
     assert_eq!(
         got,
         (hash.to_string(), file_sha.to_string()),
-        "{name} gzipped"
+        "{name} gzipped. {BUMP}"
     );
 }
 

@@ -429,6 +429,21 @@ proptest! {
     }
 }
 
+/// Copies a profile file with only its spec version string replaced. Record 0010
+/// puts an 8-byte magic, a 1-byte length and then the version string at the start
+/// of the file. Checks that the source carries this build's version.
+fn with_version(src: &Path, dst: &Path, version: &str) -> PathBuf {
+    let bytes = fs::read(src).unwrap();
+    let vlen = bytes[8] as usize;
+    assert_eq!(&bytes[9..9 + vlen], SPEC_VERSION.as_bytes());
+    let mut changed = bytes[..8].to_vec();
+    changed.push(version.len() as u8);
+    changed.extend_from_slice(version.as_bytes());
+    changed.extend_from_slice(&bytes[9 + vlen..]);
+    fs::write(dst, changed).unwrap();
+    dst.to_path_buf()
+}
+
 /// Rule 10 on the command line: a different k or spec version is refused before
 /// anything is printed, whichever input is the odd one. For k, both values are
 /// named. Since issue 27, a profile of a spec version that this build does not know
@@ -444,21 +459,11 @@ fn dist_refuses_mixed_k_or_version() {
     let f31b = write(&dir, "b31", &profile(&read_fasta(&test_file("b.fa")), 31));
     let f21 = write(&dir, "a21", &profile(&a, 21));
 
-    // The same profile under another version: record 0010 puts an 8-byte magic,
-    // a 1-byte length and then the version string at the start of the file.
-    // "cast:2" does not contain "cast:1", so the checks below cannot pass by a
-    // substring match.
+    // The same profile under another version. "cast:2" does not occur in
+    // SPEC_VERSION, so the checks below cannot pass by a substring match.
     let other = "cast:2".to_string();
     assert!(!other.contains(SPEC_VERSION));
-    let bytes = fs::read(&f31).unwrap();
-    let vlen = bytes[8] as usize;
-    assert_eq!(&bytes[9..9 + vlen], SPEC_VERSION.as_bytes());
-    let mut changed = bytes[..8].to_vec();
-    changed.push(other.len() as u8);
-    changed.extend_from_slice(other.as_bytes());
-    changed.extend_from_slice(&bytes[9 + vlen..]);
-    let fv = dir.join("a_other_version.castp");
-    fs::write(&fv, changed).unwrap();
+    let fv = with_version(&f31, &dir.join("a_other_version.castp"), &other);
     match cast::read_profile(&fv) {
         Err(cast::CastIoError::UnsupportedSpecVersion {
             found, supported, ..
@@ -514,4 +519,35 @@ fn dist_refuses_mixed_k_or_version() {
             assert!(ok, "{err}");
         }
     }
+}
+
+/// Issue 31: until the first release the version is `cast:1-dev.N`, and N goes up
+/// with every change that can change a profile. A build reads only its own N, so
+/// two pre-release builds cannot compare profiles that may differ in meaning. The
+/// plain release string and the neighbouring dev versions are all refused on read,
+/// with the version found and the version supported named.
+#[test]
+fn read_refuses_other_pre_release_versions() {
+    // A literal on purpose: a bump of N must be noticed here too.
+    assert_eq!(SPEC_VERSION, "cast:1-dev.1");
+    let dir = out_dir("dev_versions");
+    let f = write(&dir, "a", &profile(&read_fasta(&test_file("a.fa")), 31));
+    for other in ["cast:1", "cast:1-dev.0", "cast:1-dev.2", "cast:1-dev.10"] {
+        let fv = with_version(
+            &f,
+            &dir.join(format!("{}.castp", other.replace(':', "_"))),
+            other,
+        );
+        match cast::read_profile(&fv) {
+            Err(cast::CastIoError::UnsupportedSpecVersion {
+                found, supported, ..
+            }) => {
+                assert_eq!(found, other);
+                assert_eq!(supported, SPEC_VERSION);
+            }
+            x => panic!("profile of version {other} was not refused on read: {x:?}"),
+        }
+    }
+    // The file as written is read back.
+    assert_eq!(cast::read_profile(&f).unwrap().spec_version(), SPEC_VERSION);
 }

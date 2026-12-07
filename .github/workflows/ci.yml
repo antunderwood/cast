@@ -23,6 +23,15 @@ jobs:
         os: ${{ fromJSON(github.event_name == 'workflow_dispatch' && '["ubuntu-latest", "macos-latest"]' || '["ubuntu-latest"]') }}
     steps:
       - uses: actions/checkout@v4
+      - name: Spec version bump (issue 31)
+        # A PR that changes a pinned profile hash must raise N in SPEC_VERSION
+        # (cast:1-dev.N) by exactly 1 against the current base branch.
+        if: github.event_name == 'pull_request'
+        env:
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          git fetch --no-tags --depth=1 origin "$BASE_REF"
+          scripts/check_version_bump.sh FETCH_HEAD
       - name: Rust toolchain
         run: |
           rustup toolchain install stable --profile minimal --component rustfmt,clippy

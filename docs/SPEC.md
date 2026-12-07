@@ -9,7 +9,8 @@ implement the stated default behind a flag and do not harden it.
 
 ## 1. Spec version
 
-Every artefact MUST carry a spec version string, `cast:<major>`. Artefacts with
+Every artefact MUST carry a spec version string, `cast:<major>` from the first
+release on (before it, `cast:1-dev.N`; see below). Artefacts with
 different major versions MUST NOT be compared; an implementation encountering a
 mismatch MUST return an error naming both versions.
 
@@ -22,6 +23,17 @@ Until the first release, `cast:1` is a draft and MAY still change any of these
 without a new major version (decision of 2026-12-07, record 0011). Artefacts made
 before the first release are for testing only. From the first release on, the
 rule above applies.
+
+Before the first release, the version string is `cast:1-dev.N`, with N a whole
+number from 1 (issue 31). N goes up by 1 with every change to anything that the
+spec version pins (the list above), for example a change to a profile's sites,
+alleles, hash or serialisation. The person who makes that change raises N in the
+same change; the reviewer checks it, and CI refuses a change to a pinned profile
+hash without it. Artefacts from a build that is not merged are not shared. An implementation
+MUST read and compare only its own `cast:1-dev.N` and MUST refuse any other
+string, including plain `cast:1` and other values of N. There is no conversion
+between dev versions: profile the assembly again. The first release writes plain
+`cast:1`. The current value is `cast:1-dev.1`.
 
 ---
 
