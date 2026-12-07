@@ -28,8 +28,16 @@ fragments the federation along species lines.
 
 ## 2. Exchange unit: profiles or masked assemblies
 
-Profiles are smaller and more private. Masked assemblies are simpler, already flow
-through INSDC, and let anyone recompute under a future spec version.
+Masked assemblies are simpler, already flow through INSDC, and let anyone recompute
+under a future spec version. Profiles are neither smaller nor more private (checked
+2026-12-07, issue 30):
+
+- Size: the LT2 profile file is 77,461,289 bytes, about 53 times the gzip FASTA;
+  the sites part alone is 38,730,624 bytes (`analysis/m1_bench/README.md`). Site
+  identifiers are random 60-bit numbers, so no layout can shrink a profile near
+  the size of the gzip assembly. Profiling the assembly again takes under 1 s.
+- Privacy: a profile holds every single-copy 31-mer of the genome (the flanks and
+  the middle base), so most of the assembly can be rebuilt from it.
 
 Current lean: assemblies as the archival object, profiles as a cache. This weakens the
 privacy argument for federation, which may matter to some partners more than others.
