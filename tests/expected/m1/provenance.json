@@ -1,0 +1,21 @@
+{
+  "distance": "cast.distance(recomb_filter=False): d = shared sites with different alleles, n = shared sites",
+  "k": 31,
+  "numpy": "2.5.3",
+  "poc_profile_digest": "SHA-256 of lines '<site_id decimal>\\t<allele>\\n', ascending site_id; not the SPEC 2.4 profile hash",
+  "poc_sha256": {
+    "cast.py": "e5ac7a35bedcc702d20838a35d42b7e9049644f34fe58459c30684342624c7ba",
+    "sim.py": "d04a2c32d2dd820e3526c4cf565aff89bd6a513435c36d702857d8dc48ac8da5"
+  },
+  "python": "3.13.18",
+  "sim_assemblies": 70,
+  "sim_command": "python3 poc/sim.py <dir>",
+  "sim_seed": 20261204,
+  "single_copy_filter": "PoC counts identifiers only among windows that passed the non-ACGT and palindrome filters. SPEC 2.3 also counts a window with clean flanks and a non-ACGT middle base. Only c.fa tells them apart; tiny_profile_c.tsv follows SPEC 2.3, poc_differs_c.tsv lists the PoC difference.",
+  "tiny_inputs_sha256": {
+    "a.fa": "6029f9ddb39f2a0c2fd4521aeae11b4d342add6dde2505a432372a705aa26232",
+    "b.fa": "e7829770ec47f444252a8534347dcfb25cc0567947f4331c722910458cca84b7",
+    "c.fa": "31fa99132a8a0fcd6c440fe1c21b3b1e187ce38124eaf49159c242752a8cb04c"
+  },
+  "what": "Python PoC outputs recorded as milestone 1 expected values (spec issue 7)"
+}
