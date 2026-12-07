@@ -138,5 +138,156 @@ to IS ends in two assemblies, but this is not checked here.
    1.28% of `n`. At higher divergence, `n` falls quickly at k = 31, and repeats make
    up a larger share of the difference. CAST is a within-species method.
 
-A test with diverged and collapsed repeat copies, and one with IUPAC bases, are
-possible follow-ups. They are not part of this ticket.
+Limits 2 to 4 are measured against a known truth in the next section (issue 26).
+
+## Repeats and IUPAC codes against the truth (issue 26)
+
+Date: 2026-12-07. Ticket: #26. This is a report, not a gate.
+
+### What it means for outbreak calls
+
+- **Both tools count false SNPs from paralogous repeat copies.** When one lab's
+  assembly collapses a diverged repeat family and the other lab's resolves it
+  (`collapsed_diverged`), CAST and SKA2 each count 12 SNPs that are not there
+  (truth 20, both `d` 32). The collapsed copy carries the majority base, and each
+  resolved copy that differs from it at a single-copy site looks like a SNP. A
+  run of 2 N in a different copy of a 2-copy repeat in each lab
+  (`n_run_in_repeat`) gives each tool 1 false SNP the same way: each lab keeps
+  the other copy. A higher `d` than the truth can split a true outbreak case off.
+  The single-copy filter does not prevent this, because it sees copy number in
+  one assembly only.
+- **SKA2 counts false SNPs from IUPAC codes; CAST does not.** 20 IUPAC codes in
+  one assembly gave SKA2 18 false SNPs (`iupac_noise`: truth 20, SKA2 `d` 38,
+  CAST `d` 20). ska 0.5.1 reads most IUPAC codes as a base that the code does
+  not include. CAST drops windows with a non-ACGT base.
+- **Both tools lose true SNPs in identical repeat copies,** and CAST also at or
+  next to IUPAC codes. A lower `d` than the truth can link isolates that are not
+  close. In two repeat cases SKA2 loses fewer than CAST (`between_all_copies`,
+  `collapsed_both`), and at IUPAC codes on true SNPs it loses none
+  (`iupac_at_snp`). Those gains come from the same misreading of IUPAC codes, or
+  from one split k-mer standing for all copies; they are not a resolution of
+  the mixture.
+
+Rule (Ant, 2026-12-07): never assign a base with confidence where the data are
+ambiguous. CAST follows it: a window with an IUPAC code or N is discarded, and an
+ambiguous flank base is spelled all 4 ways only to count copies (record 0011),
+never as an allele. ska 0.5.1 breaks it: it reads each IUPAC code other than N
+as one definite base, often one the code does not name. The paralog cases show a
+limit of the rule inside CAST: when an assembler writes the majority base of a
+collapsed repeat, the ambiguity is already gone from the assembly, and no
+assembly-only tool can see it.
+
+### Data and truth
+
+`scripts/sim_repeats.py` (Python standard library only, seed 20261207) writes 11
+pairs of assemblies from one 300 kb chromosome with three repeat families: ISI
+(1,300 bp, 6 identical copies), ISD (1,300 bp, 6 copies, each 3% different from
+a master copy) and IS2 (800 bp, 2 identical copies). There are no indels, so a
+genome position is the same locus in every isolate. Each isolate has 10
+background SNPs in single-copy sequence, so every pair has 20 true SNPs plus
+what its case adds. The script docstring lists the cases.
+
+A true SNP is a locus where the two genomes differ, also in a repeat: a copy is
+compared with the copy at the same locus (Ant, 2026-12-07). An IUPAC code in an
+assembly does not change the truth. A collapsed repeat is written once, as its
+own contig, with the majority base of its copies; a tie gives the IUPAC code of
+the two bases.
+
+### How it is scored
+
+`scripts/score_repeats.py` places every SNP that a tool calls on the genome:
+CAST by the position in the profile, SKA2 by finding the split k-mer's flanks
+in the assembly (read as ska 0.5.1 reads IUPAC codes). A call is true if one of
+its loci is a true SNP, false if none is. Lost SNPs are the truth minus the true
+calls: a call counts as one SNP, also when it stands for several repeat copies.
+The script stops if a tool's call count differs from its `d`, or if a CAST site
+position does not hold its allele. The rule "true if one of its loci is a true
+SNP" is lenient for calls from a collapsed copy: such a call is scored true even
+if the base it reports is not the base of the copy that changed.
+
+### How to reproduce
+
+```
+scripts/compare_ska2.sh --cases SIM_DIR OUT_DIR
+```
+
+It takes about 20 s, and writes `cases.tsv` (the table below) and `calls.tsv`
+(one row per call, with its loci) into `OUT_DIR`.
+
+### Result
+
+```
+ska 0.5.1, cast:1-dev.1, k 31, 11 pairs (scripts/sim_repeats.py)
+case	truth	cast_d	cast_n	cast_false	cast_lost	ska_d	ska_match	ska_false	ska_unplaced	ska_lost
+within_same	20	20	287598	0	0	20	290478	0	0	0
+between_all_copies	32	20	287508	0	12	22	290331	0	0	10
+snp_in_identical	24	20	287508	0	4	20	290387	0	0	4
+snp_in_diverged	23	23	287437	0	0	23	290320	0	0	0
+collapsed_one	24	20	287077	0	4	20	289918	0	0	4
+collapsed_both	24	20	289056	0	4	21	289892	0	0	3
+iupac_noise	20	20	286888	0	0	38	289851	18	0	0
+iupac_at_snp	25	20	287353	0	5	25	290241	0	0	0
+iupac_in_flank	25	20	287318	0	5	20	290201	0	0	5
+collapsed_diverged	20	32	282475	12	0	32	285343	12	0	0
+n_run_in_repeat	20	21	287524	1	0	21	290371	1	0	0
+```
+
+1. **Copies that differ inside each isolate, the same in both** (`within_same`):
+   neither tool counts them, which is right. SKA2 sees an ambiguous middle base
+   and skips it; CAST drops the site as multi-copy.
+2. **Diverged copies** (`snp_in_diverged`): both tools find all 3 SNPs in this
+   pair. At 3% divergence some windows in a copy are still shared with other
+   copies, so a SNP there would be lost by both tools; this draw of 3 SNPs did
+   not hit one. The share of such windows is not measured here.
+3. **A SNP in one identical copy** (`snp_in_identical`, `collapsed_one`): both
+   tools lose it. CAST drops the multi-copy site; SKA2 sees an ambiguous middle
+   base in one isolate and does not count it.
+4. **The same change in all 6 copies** (`between_all_copies`, 12 true SNPs by
+   locus): CAST counts none; SKA2 counts 2, one per position, because the 6
+   copies give one split k-mer. As mutation events (one change, then copied to
+   the other copies) 2 is arguably the better count; the locus rule counts 12.
+5. **Both assemblies collapsed** (`collapsed_both`): the IS2 SNP gives a tie, so
+   B's collapsed copy holds an IUPAC code. SKA2 reads it as a base that differs
+   from A's and counts the SNP; it is right here by chance of the code. The 3
+   ISI SNPs are hidden by the majority base, so both tools lose them. CAST's `n`
+   is about 2,000 higher than in `collapsed_one`, because the collapsed copies
+   of ISI and IS2 are now single-copy in both assemblies and enter the profiles
+   (paralogous sites that the single-copy filter cannot see).
+6. **IUPAC at random places** (`iupac_noise`): 18 of 20 codes give SKA2 a false
+   SNP. A 2-base code that covers the true base gives no false SNP only when
+   ska 0.5.1 reads it as the true base: that is S (read as C) at a true C. With
+   the other base drawn at random, this happens 1 time in 12, so about 18 of 20
+   is what to expect. CAST drops the windows with the code: `n` falls, `d` does
+   not change.
+7. **IUPAC at a true SNP** (`iupac_at_snp`, a mixed sample): SKA2 counts all 5,
+   because the base it reads differs from A's base. That base is often not one
+   of the two that the code names (R is read as C). CAST drops all 5. This case
+   measures what each tool does with a mixed sample; it is not a CAST defect to
+   fix. A mixed sample is a lab problem (Ant, 2026-12-07): the answer is to
+   find it and sequence a single colony again, not to call a base. CAST keeps no
+   mixture flag in the profile; flagging belongs to the per-base read mask
+   (SPEC 7.2), later.
+8. **IUPAC 7 bp from a true SNP** (`iupac_in_flank`): both tools lose all 5.
+   CAST drops windows with the code; for SKA2 the flank no longer matches.
+9. **Collapsed diverged copies against resolved ones** (`collapsed_diverged`):
+   12 false SNPs for each tool, all placed on the 6 ISD copies (`calls.tsv`).
+   A's collapsed copy is single-copy in A; in B, the copy that differs from the
+   majority at that site is single-copy too, so the two are compared as one
+   site.
+10. **A run of 2 N in a repeat copy** (`n_run_in_repeat`): 1 false SNP for each
+    tool. CAST does not spell out a run of 2 or more ambiguous bases when it
+    counts copies (record 0011), so in each lab the other copy looks
+    single-copy. SKA2 breaks the k-mer at N, with the same effect.
+
+### Limits
+
+1. The counts per case are set by design (for example 20 IUPAC codes, 3 SNPs).
+   The table shows what each tool does in each case, not how often the cases
+   occur in real assemblies. How often polished assemblies hold IUPAC codes or
+   collapse diverged repeats is not measured here.
+2. One pair per case, one seed. `snp_in_diverged` and `iupac_noise` depend on
+   where the SNPs and codes were drawn.
+3. There are no indels, no recombination and no assembly errors other than
+   collapse, IUPAC codes and N runs. Within one species only.
+4. A different truth rule, such as "repeats are not counted", would make CAST's
+   lost SNPs in repeats disappear by definition. Ant chose the locus rule.

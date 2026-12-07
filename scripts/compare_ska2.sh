@@ -2,6 +2,12 @@
 # Compare CAST d and n with SKA2 on the simulated set (milestone 1 ticket 7, #17).
 #
 # Usage: scripts/compare_ska2.sh [SIM_DIR [OUT_DIR]]
+#        scripts/compare_ska2.sh --cases [SIM_DIR [OUT_DIR]]
+#
+# With --cases, the input is the known-truth pairs of scripts/sim_repeats.py
+# (repeats and IUPAC codes, issue 26) and the scoring is
+# scripts/score_repeats.py; see the --cases block below. The rest of this
+# header is about the PoC set (ticket 7).
 #
 # This is a report, not a gate. It needs ska 0.5.1 on PATH
 # (cargo install ska --version 0.5.1 --locked), python3 with numpy, and cargo.
@@ -33,6 +39,58 @@ fi
 
 tmp=()
 trap 'rm -rf "${tmp[@]}"' EXIT
+
+# --cases: the known-truth pairs of scripts/sim_repeats.py (issue 26) in place of
+# the PoC set. Usage: scripts/compare_ska2.sh --cases [SIM_DIR [OUT_DIR]].
+# Writes cases.tsv and calls.tsv (scripts/score_repeats.py) and the tool outputs
+# into OUT_DIR. Takes under a minute.
+if [[ "${1:-}" == "--cases" ]]; then
+    shift
+    start=$SECONDS
+    if [[ $# -ge 1 ]]; then
+        mkdir -p "$1"
+        sim="$(cd "$1" && pwd)"
+    else
+        sim="$(mktemp -d)"
+        tmp+=("$sim")
+    fi
+    if [[ $# -ge 2 ]]; then
+        mkdir -p "$2"
+        out="$(cd "$2" && pwd)"
+    else
+        out="$(mktemp -d)"
+        tmp+=("$out")
+    fi
+    python3 -I "$root/scripts/sim_repeats.py" "$sim"
+    cd "$root"
+    cargo build --release --quiet
+    cast="$root/target/release/cast"
+    spec_version=$(sed -nE 's/^pub const SPEC_VERSION: &str = "(.*)";$/\1/p' "$root/src/lib.rs")
+    mkdir -p "$out/profiles"
+    mapfile -t pairs < <(python3 -I -c 'import json, sys
+for p in json.load(open(sys.argv[1]))["pairs"]: print(p["a"], p["b"])' "$sim/truth.json")
+    : > "$out/cast_pairs.tsv"
+    fasta=()
+    for pair in "${pairs[@]}"; do
+        read -r a b <<< "$pair"
+        for n in "$a" "$b"; do
+            "$cast" profile -o "$out/profiles/$n.castp" "$sim/$n.fa" > /dev/null
+            fasta+=("$sim/$n.fa")
+        done
+        "$cast" dist "$out/profiles/$a.castp" "$out/profiles/$b.castp" | tail -n +2 >> "$out/cast_pairs.tsv"
+    done
+    skalog="$out/ska.log"
+    : > "$skalog"
+    fail() { echo "failed: $1" >&2; cat "$skalog" >&2; exit 1; }
+    ska build -k 31 -o "$out/ska" "${fasta[@]}" >> "$skalog" 2>&1 || fail "ska build"
+    ska distance --min-freq 0 -o "$out/ska_dist.tsv" "$out/ska.skf" >> "$skalog" 2>&1 \
+        || fail "ska distance"
+    ska nk --full-info "$out/ska.skf" 2>> "$skalog" > "$out/ska_kmers.txt" || fail "ska nk"
+    echo "ska $SKA_VERSION, $spec_version, k 31, ${#pairs[@]} pairs (scripts/sim_repeats.py)"
+    python3 -I "$root/scripts/score_repeats.py" "$sim" "$out" "$spec_version"
+    echo "run time: $((SECONDS - start)) s"
+    exit 0
+fi
 if [[ $# -ge 1 ]]; then
     mkdir -p "$1"
     sim="$(cd "$1" && pwd)"
