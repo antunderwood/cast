@@ -49,6 +49,18 @@ pub enum CastIoError {
     NoRecords { path: PathBuf },
     #[error("{path}: not a CAST profile file: {reason}")]
     BadProfile { path: PathBuf, reason: String },
+    /// A profile of a spec version that this build does not know. Comparing it
+    /// would coerce one version into another (SPEC 1), so it is refused on read.
+    #[error(
+        "{path}: spec version {found:?} is not supported by this build (supported: {supported}). \
+         Profiles of different spec versions cannot be compared or converted: profile both \
+         assemblies with one CAST release"
+    )]
+    UnsupportedSpecVersion {
+        path: PathBuf,
+        found: String,
+        supported: String,
+    },
 }
 
 /// One FASTA record. The sequence keeps its case and any non-ACGT characters;
@@ -180,7 +192,11 @@ pub fn write_profile(path: &Path, p: &Profile) -> Result<String, CastIoError> {
     Ok(hex(&Sha256::digest(&hashed)))
 }
 
-/// Read a profile file and check its structure (record 0010).
+/// Spec versions whose profiles this build can read and compare (SPEC 1).
+const SUPPORTED_SPEC_VERSIONS: &[&str] = &[crate::SPEC_VERSION];
+
+/// Read a profile file and check its structure (record 0010). A profile whose
+/// spec version this build does not support is refused (issue 27).
 pub fn read_profile(path: &Path) -> Result<Profile, CastIoError> {
     let bytes = std::fs::read(path).map_err(io_err(path))?;
     let bad = |reason: &str| CastIoError::BadProfile {
@@ -198,6 +214,13 @@ pub fn read_profile(path: &Path) -> Result<Profile, CastIoError> {
         return Err(bad("spec version is not ASCII"));
     }
     let spec_version = String::from_utf8(version.to_vec()).expect("ASCII is UTF-8");
+    if !SUPPORTED_SPEC_VERSIONS.contains(&spec_version.as_str()) {
+        return Err(CastIoError::UnsupportedSpecVersion {
+            path: path.to_path_buf(),
+            found: spec_version,
+            supported: SUPPORTED_SPEC_VERSIONS.join(", "),
+        });
+    }
     let k = r.u8().ok_or_else(short)?;
     if k % 2 == 0 || !(3..=31).contains(&k) {
         return Err(bad(&format!("k = {k}; k must be odd and from 3 to 31")));

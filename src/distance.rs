@@ -55,3 +55,34 @@ pub fn distance(a: &Profile, b: &Profile) -> Result<Comparison, VersionError> {
     }
     Ok(Comparison { d, n })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::profile::InputType;
+
+    fn empty(version: &str, k: u8) -> Profile {
+        Profile {
+            spec_version: version.to_string(),
+            k,
+            input_type: InputType::Assembly,
+            sites: Vec::new(),
+            positions: Vec::new(),
+        }
+    }
+
+    /// `read_profile` refuses unknown versions (issue 27), so a profile of another
+    /// version can only be made inside the crate. The comparison still refuses it.
+    #[test]
+    fn different_versions_are_refused() {
+        let (a, b) = (empty("cast:1", 31), empty("cast:2", 31));
+        assert_eq!(
+            distance(&a, &b).unwrap_err(),
+            VersionError::SpecVersion {
+                a: "cast:1".to_string(),
+                b: "cast:2".to_string()
+            }
+        );
+        assert_eq!(distance(&a, &a), Ok(Comparison { d: 0, n: 0 }));
+    }
+}
