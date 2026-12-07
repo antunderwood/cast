@@ -1,0 +1,7 @@
+tier	pairs	n	exact	excess_median	excess_min	excess_max	wrong_side_t5	wrong_side_t10	wrong_side_t25
+T0_own	all	253	177	0	-5	0	0	0	0
+T0_own	truth<=25	154	154	0.0	0	0	0	0	0
+T2_mid	all	253	9	6	-9	19	114	57	0
+T2_mid	truth<=25	154	3	8.5	0	19	114	57	0
+T3_far	all	253	1	26	-8	63	152	148	101
+T3_far	truth<=25	154	1	29.0	0	63	152	148	101

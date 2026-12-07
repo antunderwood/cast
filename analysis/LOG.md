@@ -172,3 +172,17 @@ Status: pre-specified study, with review-driven post hoc checks labelled as such
 Implication for CAST: the risk to cross-border comparison is real when labs use references from different lineages, and absent when they use a close reference. CAST's case is that no lab has to agree on, or find, a close reference per lineage. This study measured a mapping pipeline, not CAST. CAST must still show that its distances match close-reference distances, including in regions that differ between lineages.
 
 Limits: one genome per tier (reference-pick variance not in the intervals); T2 and T3 are other serovars or lineages, so they are a stress test; the simulated truth set has no pair between 5 and 26 SNPs and covers one species; arm 1 sets are small (E. coli 9 isolates).
+
+## Targeted rerun: no reference base without read support (2026-12-07)
+
+Rule (Ant, 2026-12-07, fixed before results): keep a REF base in snps.aligned.fa only if ref reads >= 10 and >= 90% of reads (bcftools mpileup, MAPQ 60, BQ 13); else N. Script: explore/14_supported_ref.py. Output work/supref.
+
+Simulated S. Bareilly (python -I 10_sim_swap.py work/supref results/supref_sim), 154 pairs with truth <= 25:
+- T0: exact 154/154 (unchanged). Mean drop ~70 REF positions per isolate.
+- T2: false SNPs median 8.5 (0 to 19), was 38 (18 to 76); wrong side of t10: 57, was 154.
+- T3: median 29 (0 to 63), was 91 (50 to 138); wrong side of t10: 148, was 154.
+
+Real S. Bareilly (python -I 06_analyse_set.py bareilly_1203NYJAP work/supref results/supref), 253 QC pairs, 154 close at t10 on T0:
+- Mean REF positions dropped per isolate: T0 15,184; T2 17,933; T3 17,950; R0_rot 15,386. Median n per pair falls by about 25,000 (0.5%).
+- d change vs main run: T0 median 0 (-3 to 0); T2 median -47 (-121 to -17); T3 median -83 (-175 to -36).
+- Close pairs excluded at t10: T2 12/154 (was 154/154), shift median +3 (0 to 12); T3 80/154 (was 154/154), shift median +10.5 (0 to 266). Joined on tier: 0. R0_rot crossings: 0.
