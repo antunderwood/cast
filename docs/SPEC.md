@@ -107,7 +107,7 @@ Established on simulated data, to be confirmed on real data:
 
 ## 4. Recombination filter
 
-The filter is pairwise, reference-free, and operates in isolate A's own contig
+The filter is pairwise, reference-free, and operates in the two isolates' own contig
 coordinates. It MUST NOT be applied by a population-wide method, which would break
 the pairwise intrinsic property.
 
@@ -115,16 +115,22 @@ Algorithm, given A, B and the shared sites:
 
 1. If `d(A, B) < 3`, return unmodified. Dense substitution cannot be distinguished
    from noise at that level.
-2. Order shared sites by A's contig index, then by offset.
-3. Let `w` be the window size in sites (default 1000) and `lambda = d / n * w` be the
+2. Let `w` be the window size in sites (default 1000) and `lambda = d / n * w` be the
    expected mismatches per window under clonal descent.
-4. Let `alpha` be the family-wise error rate (default 1e-3) and `m = max(1, n / w)` be
+3. Let `alpha` be the family-wise error rate (default 1e-3) and `m = max(1, n / w)` be
    the number of windows. Let `T` be the smallest integer such that the Poisson upper
    tail `P(X >= T | lambda) < alpha / m`, with a floor of 3.
-5. For every window of `w` consecutive sites starting at a mismatch and lying within
-   a single contig, if it contains at least `T` mismatches, mark all its sites.
-6. Remove every marked site from both `d` and `n`, and report the masked count
-   alongside.
+4. Order shared sites by A's contig index, then by offset. Inside each contig, for
+   every mismatch, take the window of up to `w` consecutive sites that starts at the
+   mismatch and the window of up to `w` consecutive sites that ends at it. A window
+   stops at the contig end; it never spans two contigs and is never dropped for being
+   short. If a window contains at least `T` mismatches, mark all its sites.
+5. Repeat step 4 in B's contig order, with the same `lambda`, `T` and `w`.
+6. Remove the union of the sites marked in steps 4 and 5 from both `d` and `n`, and
+   report the masked count alongside.
+
+Steps 4 to 6 make the filtered values independent of argument order (record 0002) and
+of contig order and orientation (record 0008).
 
 Both filtered and unfiltered values SHOULD be available to the caller. The filtered
 value is the default for clustering.
@@ -132,7 +138,9 @@ value is the default for clustering.
 Known behaviour: on simulated 15 kb imports this reduced mean error from 103 SNPs to
 1.0 and did not alter clonal pairs. It is expected to perform poorly on short, mosaic
 imports from near relatives, as in *Streptococcus pneumoniae* and *Helicobacter
-pylori*.
+pylori*. `lambda` comes from the unfiltered `d`, so a large import raises `T` and can
+let a second, weaker import through (review 2026-12-04, section 2.2; F2 in
+`analysis/flank_rescue/README.md`). A fix is not yet decided.
 
 ---
 
@@ -342,7 +350,9 @@ at least:
   operating systems;
 - `d(A, A) = 0`, symmetry, and invariance of `d(A, B)` under insertion of unrelated
   isolates;
-- recombination filter behaviour on a fixture with a known import;
+- recombination filter behaviour on a fixture with a known import, with identical
+  filtered `(d, n)` for (A, B), for (B, A), and for B with every contig
+  reverse-complemented and the contig order reversed;
 - sketch reproducibility, bit for bit, from the same profile;
 - name convergence: the same snapshot in any input order yields the same labels, and
   a later snapshot never changes a label already given;
