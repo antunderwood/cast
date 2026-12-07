@@ -25,12 +25,14 @@ use std::env;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use cast::{distance, profile_assembly, read_assembly, read_profile, write_profile, DEFAULT_K};
+use cast::{
+    distance, profile_assembly, read_assembly, read_profile, write_profile, DEFAULT_K, SPEC_VERSION,
+};
 
-/// Profile hashes of the pinned assemblies with `cast:1`, k = 31. They make sure
+/// Profile hashes of the pinned assemblies with `cast:1-dev.1`, k = 31. They make sure
 /// that the bench times the pinned genomes and not some other file.
-const LT2_HASH: &str = "c9c023f40b13df7820a51144991c6af4181b6b18618f3292d7bb959fd9033eda";
-const SL1344_HASH: &str = "60662e9fd7bfb1740bd7ff7b8f6b2a9191e48d961435ff75c57372a1d23958c4";
+const LT2_HASH: &str = "543b383c2e0cfd2711e5232a42b3c5073a83f41c63d10b7acb921ab9f771af7b";
+const SL1344_HASH: &str = "602e65bfd5be3ede72126375cbf30e158ad2fab4da80ec4f9a48c6f7f36a94eb";
 
 const RUNS: usize = 5;
 const PROFILE_TARGET: Duration = Duration::from_secs(5);
@@ -126,7 +128,7 @@ fn main() {
     let (b_med, b_max) = summary(b_times);
     let (d_med, d_max) = summary(pair_times);
     let (c_med, c_max) = summary(compare_times);
-    println!("cast:1, k {DEFAULT_K}, one thread, {RUNS} runs each (median, slowest)");
+    println!("{SPEC_VERSION}, k {DEFAULT_K}, one thread, {RUNS} runs each (median, slowest)");
     println!(
         "profile LT2 ({} sites, read + profile): {:.3} s, {:.3} s ({})",
         a.sites().len(),

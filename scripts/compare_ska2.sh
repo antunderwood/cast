@@ -87,14 +87,16 @@ ska nk --full-info "$out/ska.skf" 2>> "$skalog" > "$out/ska_kmers.txt" \
     || { echo "failed: ska nk" >&2; cat "$skalog" >&2; exit 1; }
 
 # -I: no PYTHON* variables (so no -O that would drop checks), no local modules.
-python3 -I - "$sim" "$out" "$SKA_VERSION" <<'PY'
+# The spec version this build writes (src/lib.rs, issue 31).
+spec_version=$(sed -nE 's/^pub const SPEC_VERSION: &str = "(.*)";$/\1/p' "$root/src/lib.rs")
+python3 -I - "$sim" "$out" "$SKA_VERSION" "$spec_version" <<'PY'
 import sys
 from collections import Counter
 from pathlib import Path
 
 import numpy as np
 
-sim, out, ska_version = Path(sys.argv[1]), Path(sys.argv[2]), sys.argv[3]
+sim, out, ska_version, spec_version = Path(sys.argv[1]), Path(sys.argv[2]), sys.argv[3], sys.argv[4]
 K, F = 31, 15
 
 
@@ -122,7 +124,7 @@ expected = [(a, b) for i, a in enumerate(names) for b in names[i + 1 :]]
 check(len(cast_rows) == len(expected), "cast dist row count")
 for line, (a, b) in zip(cast_rows, expected):
     version, ha, hb, d, n, _ = line.split("\t")
-    check(version == "cast:1", f"spec version {version}")
+    check(version == spec_version, f"spec version {version}, this build writes {spec_version}")
     check((ha, hb) == (stats[a]["profile_hash"], stats[b]["profile_hash"]), f"row order at {a} {b}")
     cast[frozenset((a, b))] = (int(d), int(n))
 

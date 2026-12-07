@@ -6,7 +6,7 @@
 //! hashed part (the profile hash is SHA-256 of exactly these bytes)
 //!   8 bytes   "CASTPROF"
 //!   1 byte    length L of the spec version string
-//!   L bytes   spec version, ASCII, for example "cast:1"
+//!   L bytes   spec version, ASCII, for example "cast:1-dev.1"
 //!   1 byte    k
 //!   1 byte    input type: 0 = assembly, 1 = reads
 //!   8 bytes   site count S (u64)
@@ -54,7 +54,7 @@ pub enum CastIoError {
     #[error(
         "{path}: spec version {found:?} is not supported by this build (supported: {supported}). \
          Profiles of different spec versions cannot be compared or converted: profile both \
-         assemblies with one CAST release"
+         assemblies again with one CAST build"
     )]
     UnsupportedSpecVersion {
         path: PathBuf,
