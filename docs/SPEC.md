@@ -100,8 +100,14 @@ that lacks support (N, an IUPAC code, or a base the per-base mask in 7.2 removed
 with a base from a reference, another isolate or a consensus. Each window that holds
 such a base is discarded, so the site is absent from the profile and from `n` for
 every comparison with that isolate. An absent site MUST NOT count as a match.
+An implementation MUST NOT read an ambiguity code as a definite base, whether one
+of the bases it names or any other. An ambiguous base is never an allele and never
+a match; it is spelled out only to count copies for the single-copy filter above.
 Reason: a filled base hides a real difference as a match, so it can join two
-isolates that differ (reference-swap study, `analysis/LOG.md`).
+isolates that differ (reference-swap study, `analysis/LOG.md`). A base read from
+an ambiguity code can also add a SNP that is not there, and so split a true case
+off (issue 26, `analysis/m1_ska2/README.md`: ska 0.5.1 reads R as C, and 20 codes
+gave it 18 false SNPs).
 
 ### 2.4 Profiles
 
