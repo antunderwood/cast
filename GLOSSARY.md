@@ -17,6 +17,9 @@ Project glossary. Agents and humans use these words with exactly these meanings.
 | Site identifier | Two flanks, 2-bit packed and canonicalised over strands; excludes the variable base | Allele |
 | Allele | The base at the site; all alleles at one site share one identifier | Variant (no reference defines REF) |
 | Single-copy | A site whose flanks occur once in that genome; only these enter a profile | Core genome |
+| Canonical allele | The middle base read on the strand whose key is the site identifier; the complement of the middle base when the reverse key is smaller | Reference allele |
+| Palindromic window | A window whose forward and reverse keys are equal; its strand is undecidable, so it is discarded | Palindromic k-mer in general |
+| Profile hash | SHA-256 of the canonical profile serialisation (sites and alleles, plus header) | Sketch, file checksum |
 | Profile | The set of (site, allele) pairs with single-copy flanks in one genome | Sketch |
 | Shared sites (n) | Sites present in both profiles being compared | Core-genome length |
 | Distance (d) | Number of shared sites carrying different alleles; always reported with n | SNP distance from a reference pipeline |
