@@ -7,7 +7,7 @@ independent check 2).
 | File | Content |
 | --- | --- |
 | `tiny_profile_a.tsv`, `tiny_profile_b.tsv`, `tiny_profile_c.tsv` | every (site_id, allele) of `tests/test-files/m1/a.fa`, `b.fa`, `c.fa`, ascending site_id |
-| `poc_differs_c.tsv` | the 2 sites of `c.fa` that the PoC keeps and SPEC 2.3 removes |
+| `poc_differs_c.tsv` | the 4 sites of `c.fa` that the PoC keeps and SPEC 2.3 removes |
 | `tiny_pairs.tsv` | d and n for a and b, and for each file with itself |
 | `hand_windows.tsv` | 25 windows written out base by base, with identifier, allele and filter outcome |
 | `sim_profiles.tsv` | per simulated assembly: SHA-256 of the input FASTA, site count, PoC profile digest |
@@ -35,8 +35,11 @@ independent check 2).
   the source of expected values; the brute-force method agrees on 2 assemblies
   (OB00 from lab A and lab B). The simulated set has no N, no lowercase and no
   reverse-complemented contigs, so it does not test those rules.
-- **One planned difference from the PoC.** A window with clean flanks and an N or
-  IUPAC middle base still counts as a copy for the single-copy filter (SPEC 2.3,
-  Ant's decision 2026-12-07). The PoC does not count it. Only `c.fa` has this
-  case: `tiny_profile_c.tsv` follows SPEC 2.3 and `poc_differs_c.tsv` lists the 2
-  sites the PoC keeps. On a.fa, b.fa and the simulated set the two rules give the same result.
+- **Planned differences from the PoC.** For the single-copy filter, a window
+  still counts as a copy when its flanks are clean and its middle base is N or an
+  IUPAC code (decision of 2026-12-07, issue 11), and when exactly one flank character
+  is not A, C, G or T, under all 4 spellings of that position (decisions of
+  2026-12-07, issue 13). The PoC counts neither. Only `c.fa` has these cases:
+  `tiny_profile_c.tsv` follows SPEC 2.3 and `poc_differs_c.tsv` lists the 4
+  sites the PoC keeps. The issue 13 rule changed c.fa from 132 to 130 sites; the
+  2 sites it removed are copies of a planted repeat (the copies are identical; the N and R in c.fa replaced a C and a G) (`tests/test-files/m1/README.md`). On a.fa, b.fa and the simulated set the two rules give the same result.

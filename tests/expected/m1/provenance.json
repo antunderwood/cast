@@ -11,7 +11,7 @@
   "sim_assemblies": 70,
   "sim_command": "python3 poc/sim.py <dir>",
   "sim_seed": 20261204,
-  "single_copy_filter": "PoC counts identifiers only among windows that passed the non-ACGT and palindrome filters. SPEC 2.3 also counts a window with clean flanks and a non-ACGT middle base. Only c.fa tells them apart; tiny_profile_c.tsv follows SPEC 2.3, poc_differs_c.tsv lists the PoC difference.",
+  "single_copy_filter": "PoC counts identifiers only among windows that passed the non-ACGT and palindrome filters. SPEC 2.3 also counts a window with clean flanks and a non-ACGT middle base (issue 11), and a window with exactly one non-ACGT flank character under all 4 spellings (issue 13). Only c.fa tells them apart; tiny_profile_c.tsv follows SPEC 2.3, poc_differs_c.tsv lists the PoC difference. The spec_2_3 side of both files comes from the brute-force method in scripts/record_poc.py (spelled_ids), written by the implementer, not from the PoC.",
   "tiny_inputs_sha256": {
     "a.fa": "6029f9ddb39f2a0c2fd4521aeae11b4d342add6dde2505a432372a705aa26232",
     "b.fa": "e7829770ec47f444252a8534347dcfb25cc0567947f4331c722910458cca84b7",

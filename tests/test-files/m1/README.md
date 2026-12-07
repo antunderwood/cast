@@ -61,9 +61,17 @@ call a false SNP (record 0007).
 
 Hand count: 220 - 30 = 190 windows. 31 hold the N (centres 80 to 110). 25 hold the
 R (centres 180 to 204; the last window of the contig is centred at 204), so 56
-are removed. The two
-first-copy windows are not single-copy. Kept: 190 - 56 - 2 = **132 sites**
-(the PoC keeps 134).
+are removed. The two first-copy windows (centres 25 and 145) are not single-copy.
+
+By chance each repeat runs one base longer than planned: offsets 9 and 79 are
+both T, and offsets 161 and 211 are both A. So the window centred 24 (offsets 9
+to 39) matches the window centred 94 (offsets 79 to 109) at every base except
+the N at offset 95, which is in a flank. The same holds for centres 146 and 196
+with the R. Under the flank rule (one ambiguous flank base counts under all 4
+spellings; decisions of 2026-12-07 on issue 13) the windows centred 24 and 146
+are not single-copy either.
+
+Kept: 190 - 56 - 4 = **130 sites** (the PoC keeps 134).
 
 ## Expected values
 
