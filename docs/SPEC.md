@@ -18,6 +18,11 @@ the sketch hash and scale, the profile serialisation, and the threshold ladder. 
 change to any of these is a major version bump. This is the only shared object in
 CAST and it is deliberately small, testable and versioned.
 
+Until the first release, `cast:1` is a draft and MAY still change any of these
+without a new major version (decision of 2026-12-07, record 0011). Artefacts made
+before the first release are for testing only. From the first release on, the
+rule above applies.
+
 ---
 
 ## 2. Sites
@@ -59,7 +64,23 @@ A site occurrence MUST be discarded if:
   This is the **single-copy filter**, and it removes IS elements, rRNA operons and
   recent duplications. The filter is per genome, not per dataset. It counts site
   identifiers in the assembly before the per-base mask (7.2). The mask then removes
-  sites; it never makes a site single-copy (record 0007).
+  sites; it never makes a site single-copy (record 0007; see also record 0011).
+
+  Bases are read without regard to case: a lowercase base is the same base. A
+  window with at most one ambiguous base in its flanks still counts as a copy of
+  every identifier it could have, even though it is discarded (record 0011):
+  - flanks all A, C, G or T and any middle base: its one identifier;
+  - exactly one flank character that is not A, C, G or T (N, any IUPAC code, a
+    gap, U or anything else): one identifier for each of the 4 bases at that
+    position. The character is not trusted, so R also gives 4: an assembler code
+    that excludes the true base must not let a paralog in. A palindromic spelling
+    is left out; it can only match a palindromic window, which is removed anyway.
+  A window with two or more non-ACGT flank characters counts as no copy. This is a
+  known limit:
+  such a window can still let the other copy of a repeat look single-copy. Scaffold
+  gaps are runs of N, so the rule protects against isolated ambiguous bases only.
+  One ambiguous base can also remove a different single-copy site, when one of
+  its spellings matches that site's identifier.
 
 Masked and unsupported positions are absent, never imputed. A profile holds only
 bases that the isolate's own data support. An implementation MUST NOT fill a base

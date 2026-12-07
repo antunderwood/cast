@@ -1,10 +1,9 @@
 //! Sites and profiles from one assembly (docs/SPEC.md sections 2.1 to 2.4).
 
+use crate::site::{code, spelled_ids, NOT_ACGT};
 use crate::SPEC_VERSION;
 use thiserror::Error;
 
-/// Code for a base that is not A, C, G or T (N, IUPAC, U, gap, anything else).
-const NOT_ACGT: u8 = 4;
 /// Marks a copy of a site whose middle base is not A, C, G or T.
 const NO_ALLELE: u8 = 255;
 
@@ -91,16 +90,6 @@ pub enum ProfileError {
     ContigTooLong { contig: usize },
 }
 
-fn code(b: u8) -> u8 {
-    match b {
-        b'A' | b'a' => 0,
-        b'C' | b'c' => 1,
-        b'G' | b'g' => 2,
-        b'T' | b't' => 3,
-        _ => NOT_ACGT,
-    }
-}
-
 /// One window with clean flanks, before the single-copy filter.
 struct WindowCopy {
     id: u64,
@@ -115,6 +104,9 @@ struct WindowCopy {
 /// window is removed; a site whose identifier occurs more than once is removed.
 /// The single-copy count includes windows with clean flanks and a non-ACGT middle
 /// base, because that copy exists in the genome (decision of 2026-12-07, issue 11).
+/// A window with exactly one non-ACGT character in its flanks counts as a copy
+/// under all 4 spellings of that position (decisions of 2026-12-07, issue 13). A
+/// window with two or more non-ACGT flank bases is not counted: a stated limit.
 /// No base is ever filled in (SPEC 2.3, rule 12 of issue 7).
 pub fn profile_assembly(
     contigs: &[Vec<u8>],
@@ -137,15 +129,18 @@ pub fn profile_assembly(
             continue;
         }
         let codes: Vec<u8> = seq.iter().map(|&b| code(b)).collect();
-        // Forward value, reverse-complement value and cleanliness of every F-mer.
+        // Forward value, reverse-complement value and number of non-ACGT bases of
+        // every F-mer. A non-ACGT base is read as A here; such F-mers are either
+        // skipped or re-spelled below.
         let nf = codes.len() - f + 1;
         let mut fwd_f = vec![0u64; nf];
         let mut rev_f = vec![0u64; nf];
-        let mut clean_f = vec![false; nf];
-        let (mut fv, mut rv, mut last_bad) = (0u64, 0u64, None::<usize>);
+        let mut bad_f = vec![0u32; nf];
+        let (mut fv, mut rv, mut nbad) = (0u64, 0u64, 0u32);
         for (p, &c) in codes.iter().enumerate() {
-            if c == NOT_ACGT {
-                last_bad = Some(p);
+            nbad += (c == NOT_ACGT) as u32;
+            if p >= f {
+                nbad -= (codes[p - f] == NOT_ACGT) as u32;
             }
             let c64 = (c & 3) as u64;
             fv = ((fv << 2) | c64) & fmask;
@@ -154,22 +149,38 @@ pub fn profile_assembly(
                 let start = p + 1 - f;
                 fwd_f[start] = fv;
                 rev_f[start] = rv;
-                clean_f[start] = last_bad.map_or(true, |b| b < start);
+                bad_f[start] = nbad;
             }
         }
         let nwin = codes.len() - k + 1;
         counts.windows += nwin as u64;
         for i in 0..nwin {
             let r = i + f + 1;
-            if !(clean_f[i] && clean_f[r]) {
-                counts.removed_non_acgt += 1;
-                continue;
-            }
             let fwd_key = (fwd_f[i] << shift) | fwd_f[r];
             let rev_key = (rev_f[r] << shift) | rev_f[i];
+            let offset = (i + f) as u32;
+            let nbad = bad_f[i] + bad_f[r];
+            if nbad > 0 {
+                counts.removed_non_acgt += 1;
+                // One ambiguous flank base: this copy exists in the genome under
+                // one of its spellings, so each spelling counts as a copy
+                // (decision of 2026-12-07 on #13). It never becomes a site, and no
+                // base is filled in. Two or more are not spelled out: a stated
+                // limit.
+                if nbad == 1 {
+                    for id in spelled_ids(&seq[i..i + k], fwd_key, rev_key) {
+                        copies.push(WindowCopy {
+                            id,
+                            allele: NO_ALLELE,
+                            contig: ci as u32,
+                            offset,
+                        });
+                    }
+                }
+                continue;
+            }
             let id = fwd_key.min(rev_key);
             let mid = codes[i + f];
-            let offset = (i + f) as u32;
             if mid == NOT_ACGT {
                 counts.removed_non_acgt += 1;
                 // A palindromic identifier can only be shared with another

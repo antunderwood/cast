@@ -118,14 +118,42 @@ def classify_window(w):
     return "candidate", fwd, rev, site_id, allele
 
 
+def spelled_ids(w):
+    """Identifiers a window with a non-ACGT base still has (SPEC 2.3 rule).
+
+    Clean flanks: the one identifier. Exactly one flank character that is not
+    A, C, G or T (N, any IUPAC code, a gap, anything): one identifier for each of
+    the 4 bases, whatever the character says. Two or more: none. Palindromic spellings are
+    left out; they can only pair with palindromic windows, which never are sites.
+    """
+    w = w.upper()
+    flanks = w[:F] + w[F + 1:]
+    bad = [j for j, c in enumerate(flanks) if c not in BASES]
+    if not bad:
+        spellings = [flanks]
+    elif len(bad) == 1:
+        j = bad[0]
+        spellings = [flanks[:j] + b + flanks[j + 1:] for b in BASES]
+    else:
+        spellings = []
+    out = []
+    for sp in spellings:
+        fwd, rev = sp, rc(sp[F:]) + rc(sp[:F])
+        if fwd != rev:
+            out.append(int(min(fwd, rev).translate(str.maketrans("ACGT", "0123")), 4))
+    return out
+
+
 def brute_profile(path, rule="poc"):
     """{site_id: allele} and per-window outcomes, by brute force over strings.
 
     rule="poc": the single-copy filter counts only windows that passed the
     non-ACGT and palindrome filters (poc/cast.py).
     rule="spec": it also counts windows whose flanks are clean but whose middle
-    base is not A, C, G or T (SPEC 2.3, record 0007): such a copy still exists in
-    the genome, so the other copy is not single-copy.
+    base is not A, C, G or T (SPEC 2.3, record 0007), and windows with exactly
+    one non-ACGT flank character under all 4 spellings (decisions of 2026-12-07
+    on issue 13). Such a copy still exists in the
+    genome, so the other copy is not single-copy.
     """
     occ = {}
     windows = {}
@@ -135,8 +163,9 @@ def brute_profile(path, rule="poc"):
             windows[(name, i + F)] = out
             if out[0] == "candidate":
                 occ.setdefault(out[3], []).append(out[4])
-            elif rule == "spec" and out[0] == "removed: non-ACGT base" and out[3] != "":
-                occ.setdefault(out[3], []).append(None)
+            elif rule == "spec" and out[0] == "removed: non-ACGT base":
+                for site_id in spelled_ids(seq[i:i + K]):
+                    occ.setdefault(site_id, []).append(None)
     prof = {s: a[0] for s, a in occ.items() if len(a) == 1 and a[0] is not None}
     for key, out in windows.items():
         if out[0] == "candidate":
@@ -264,9 +293,14 @@ def record_c(out):
         sys.exit("STOP: PoC and brute force (PoC rule) disagree on c.fa")
     spec, windows = brute_profile(path, rule="spec")
     spec_set = set(spec.items())
-    copy1 = {(windows[("c_c1", c)][3], windows[("c_c1", c)][4]) for c in (25, 145)}
+    # Centres 25 and 145: the copy-1 windows of repeats D and E (middle-base rule,
+    # issue 11). Centres 24 and 146: windows whose twin in the other copy differs
+    # only by the N or R in a flank. The random base next to each planted repeat
+    # matches the base next to its twin (c[9] = c[79] = T, c[161] = c[211] = A),
+    # so each repeat is one base longer than planned (flank rule, issue 13).
+    copy1 = {(windows[("c_c1", c)][3], windows[("c_c1", c)][4]) for c in (24, 25, 145, 146)}
     if not spec_set < poc_set or poc_set - spec_set != copy1:
-        sys.exit("STOP: on c.fa the PoC must keep exactly the 2 copy-1 sites that SPEC 2.3 removes")
+        sys.exit("STOP: on c.fa the PoC must keep exactly the 4 sites that SPEC 2.3 removes")
     (out / "tiny_profile_c.tsv").write_text(
         "site_id\tallele\n" + "".join(f"{k}\t{a}\n" for k, a in sorted(spec_set)))
     (out / "poc_differs_c.tsv").write_text(
@@ -312,9 +346,12 @@ def provenance(out, sim_inputs):
                     "n = shared sites",
         "single_copy_filter": ("PoC counts identifiers only among windows that passed the non-ACGT "
                                "and palindrome filters. SPEC 2.3 also counts a window with clean "
-                               "flanks and a non-ACGT middle base. Only c.fa tells them apart; "
-                               "tiny_profile_c.tsv follows SPEC 2.3, poc_differs_c.tsv lists the "
-                               "PoC difference."),
+                               "flanks and a non-ACGT middle base (issue 11), and a window with "
+                               "exactly one non-ACGT flank character under all 4 spellings (issue 13). "
+                               "Only c.fa tells them apart; tiny_profile_c.tsv follows SPEC 2.3, "
+                               "poc_differs_c.tsv lists the PoC difference. The spec_2_3 side of both "
+                               "files comes from the brute-force method in scripts/record_poc.py "
+                               "(spelled_ids), written by the implementer, not from the PoC."),
         "sim_seed": SIM_SEED,
         "sim_command": "python3 poc/sim.py <dir>",
         "python": platform.python_version(),

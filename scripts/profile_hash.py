@@ -9,6 +9,7 @@ with the Rust crate. tests/feedback_m1.rs holds the hashes it prints.
 import hashlib
 import struct
 import sys
+from pathlib import Path
 
 
 def profile_hash(sites, version="cast:1", k=31, input_type=0):
@@ -21,5 +22,5 @@ def profile_hash(sites, version="cast:1", k=31, input_type=0):
 
 if __name__ == "__main__":
     for path in sys.argv[1:]:
-        rows = [line.split("\t") for line in open(path).read().splitlines()[1:]]
+        rows = [line.split("\t") for line in Path(path).read_text().splitlines()[1:]]
         print(path, profile_hash((int(i), a) for i, a in rows))

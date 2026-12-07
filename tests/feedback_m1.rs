@@ -19,7 +19,7 @@ const ROOT: &str = env!("CARGO_MANIFEST_DIR");
 // python3 scripts/profile_hash.py tests/expected/m1/tiny_profile_{a,b,c}.tsv
 const HASH_A: &str = "3016d05f14a386c6ab6e65a55f7e86a0b774ad8827df9f90eac1ead24f7ee75f";
 const HASH_B: &str = "6c9934302fc5a82f3102e01d8b392e2f04c63d515a7c186b8d9e0fd5ff8c67a1";
-const HASH_C: &str = "77aaa590879436b648cb75fd0a24bc873ad16fbef8c10f169d2158fb121d5404";
+const HASH_C: &str = "1c547f48be5cb4906976a57d0cd1440d6eef3f254127f44c3eba873df0c7d30e";
 
 fn test_file(name: &str) -> PathBuf {
     Path::new(ROOT).join("tests/test-files/m1").join(name)
@@ -112,11 +112,11 @@ fn profile_sites_match_ticket_1() {
 fn profile_prints_hash_and_window_counts() {
     // Hand counts, tests/test-files/m1/README.md. a.fa and b.fa: 250 windows,
     // 46 hold a non-ACGT base, 1 palindromic, 2 not single-copy, 201 sites.
-    // c.fa: 190 windows, 56 non-ACGT, 0 palindromic, 2 not single-copy, 132 sites.
+    // c.fa: 190 windows, 56 non-ACGT, 0 palindromic, 4 not single-copy, 130 sites.
     let cases = [
         ("a", HASH_A, [250, 46, 1, 2, 201]),
         ("b", HASH_B, [250, 46, 1, 2, 201]),
-        ("c", HASH_C, [190, 56, 0, 2, 132]),
+        ("c", HASH_C, [190, 56, 0, 4, 130]),
     ];
     let keys = [
         "windows",
