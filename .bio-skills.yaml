@@ -7,7 +7,7 @@ languages: [rust]                   # poc/ is Python reference behaviour only, n
 data_policy: open                   # decision record in docs/decisions/0001-data-policy.md
 
 tracker:
-  kind: files                       # no git repo yet; switch to github or gitlab once one exists
+  kind: github                      # github.com/antunderwood/cast (Ant, 2026-12-07)
   labels:
     spec: "bio:spec"
     ticket: "bio:ticket"
