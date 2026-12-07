@@ -12,6 +12,7 @@
 pub mod distance;
 pub mod io;
 pub mod profile;
+mod site;
 
 pub use distance::{distance, Comparison, VersionError};
 pub use io::{read_assembly, read_profile, write_profile, CastIoError, Contig};
