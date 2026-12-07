@@ -1,0 +1,25 @@
+1. OB05 against OB11 (truth 16): mismatches on OB05 contig 10
+  exact: threshold 5, filtered d 16
+    positions 6145 to 6145: 1 mismatches, 0 masked
+    positions 35497 to 35497: 1 mismatches, 0 masked
+    positions 54744 to 57267: 20 mismatches, 20 masked
+    positions 81939 to 88697: 29 mismatches, 28 masked
+    last mismatch before 88,000: 87621; next mismatch: 88697 (1076 bases later), masked: False
+  R2: threshold 9, filtered d 15
+    positions 6145 to 6145: 1 mismatches, 0 masked
+    positions 35497 to 35497: 1 mismatches, 0 masked
+    positions 54744 to 57438: 82 mismatches, 82 masked
+    positions 81939 to 88697: 416 mismatches, 416 masked
+    last mismatch before 88,000: 87840; next mismatch: 88697 (857 bases later), masked: True
+
+2. OB05 against OB17 (truth 18): threshold and import SNPs left unmasked
+  exact: raw d 222, n 1192795, expected mismatches per 1,000 sites 0.19, threshold 6, filtered d 19
+  R2: raw d 1092, n 1209543, expected mismatches per 1,000 sites 0.90, threshold 9, filtered d 30
+  kept by R2 only: 11 mismatches, OB05 contig and position (30, 53957) to (30, 55631)
+  R2 with the iterated threshold (F2): thresholds [9, 4, 3], filtered d 18
+
+3. OB05 lab B copy against OB19 (truth 11)
+  OB05@labA exact: F0 11, F1 11, F2 11
+  OB05@labA R2: F0 11, F1 11, F2 11
+  OB05@labB exact: F0 27, F1 13, F2 13
+  OB05@labB R2: F0 13, F1 13, F2 13
