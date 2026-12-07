@@ -1,6 +1,6 @@
 # 0008. Scan recombination filter windows in both directions and cut them at contig ends (a decision record)
 
-- Status: proposed
+- Status: accepted (Ant, 2026-12-07 at 08:44 UTC)
 - Date: 2026-12-07
 - Deciders: Ant
 - Kind: scientific
