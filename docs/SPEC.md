@@ -57,7 +57,9 @@ A site occurrence MUST be discarded if:
 - it is palindromic as above;
 - its site identifier occurs more than once in that genome, in either orientation.
   This is the **single-copy filter**, and it removes IS elements, rRNA operons and
-  recent duplications. The filter is per genome, not per dataset.
+  recent duplications. The filter is per genome, not per dataset. It counts site
+  identifiers in the assembly before the per-base mask (7.2). The mask then removes
+  sites; it never makes a site single-copy (record 0007).
 
 ### 2.4 Profiles
 
@@ -105,7 +107,7 @@ Established on simulated data, to be confirmed on real data:
 
 ## 4. Recombination filter
 
-The filter is pairwise, reference-free, and operates in isolate A's own contig
+The filter is pairwise, reference-free, and operates in the two isolates' own contig
 coordinates. It MUST NOT be applied by a population-wide method, which would break
 the pairwise intrinsic property.
 
@@ -113,16 +115,22 @@ Algorithm, given A, B and the shared sites:
 
 1. If `d(A, B) < 3`, return unmodified. Dense substitution cannot be distinguished
    from noise at that level.
-2. Order shared sites by A's contig index, then by offset.
-3. Let `w` be the window size in sites (default 1000) and `lambda = d / n * w` be the
+2. Let `w` be the window size in sites (default 1000) and `lambda = d / n * w` be the
    expected mismatches per window under clonal descent.
-4. Let `alpha` be the family-wise error rate (default 1e-3) and `m = max(1, n / w)` be
+3. Let `alpha` be the family-wise error rate (default 1e-3) and `m = max(1, n / w)` be
    the number of windows. Let `T` be the smallest integer such that the Poisson upper
    tail `P(X >= T | lambda) < alpha / m`, with a floor of 3.
-5. For every window of `w` consecutive sites starting at a mismatch and lying within
-   a single contig, if it contains at least `T` mismatches, mark all its sites.
-6. Remove every marked site from both `d` and `n`, and report the masked count
-   alongside.
+4. Order shared sites by A's contig index, then by offset. Inside each contig, for
+   every mismatch, take the window of up to `w` consecutive sites that starts at the
+   mismatch and the window of up to `w` consecutive sites that ends at it. A window
+   stops at the contig end; it never spans two contigs and is never dropped for being
+   short. If a window contains at least `T` mismatches, mark all its sites.
+5. Repeat step 4 in B's contig order, with the same `lambda`, `T` and `w`.
+6. Remove the union of the sites marked in steps 4 and 5 from both `d` and `n`, and
+   report the masked count alongside.
+
+Steps 4 to 6 make the filtered values independent of argument order (record 0002) and
+of contig order and orientation (record 0008).
 
 Both filtered and unfiltered values SHOULD be available to the caller. The filtered
 value is the default for clustering.
@@ -130,7 +138,9 @@ value is the default for clustering.
 Known behaviour: on simulated 15 kb imports this reduced mean error from 103 SNPs to
 1.0 and did not alter clonal pairs. It is expected to perform poorly on short, mosaic
 imports from near relatives, as in *Streptococcus pneumoniae* and *Helicobacter
-pylori*.
+pylori*. `lambda` comes from the unfiltered `d`, so a large import raises `T` and can
+let a second, weaker import through (review 2026-12-04, section 2.2; F2 in
+`analysis/flank_rescue/README.md`). A fix is not yet decided.
 
 ---
 
@@ -187,68 +197,145 @@ holding the same inputs can verify any published distance.
 
 ## 7. Nomenclature
 
+Decision records 0004, 0005 and 0006 (status proposed) set this section. The goal
+is a label that labs can share in public and say aloud, and a record that lets a
+receiving lab exclude an isolate, or flag it as a candidate, with no private data.
+Full genomes move only by private exchange between labs.
+
 ### 7.1 Thresholds
 
-Default ladder, in SNPs: 0, 2, 5, 10, 25, 50, 100, 250. Fixed by the spec version.
+Ladder, in SNPs: 250, 100, 50, 25, 10, 5, 2, 0. Fixed by the spec version. In this
+section, `t` is one level of this ladder. It is not the `T` of section 4.
 
 OPEN: whether thresholds are raw counts or normalised per megabase of shared sites.
-Raw matches existing practice and existing thresholds; normalised is more defensible
-when gene content varies. Implement raw, compute both, do not harden.
+Implement raw, compute both, do not harden.
 
-### 7.2 Cluster formation
+### 7.2 Eligible genomes and founder QC
 
-At each threshold, clusters are the connected components of the graph whose edges are
-pairs with filtered `d <= t`. Single linkage. Because `d` is pairwise intrinsic, the
-components are a pure function of the isolate set, and growth can only merge
-components, never split them.
+Only an **eligible genome** can become a founder. A genome is eligible if all of
+these hold:
 
-### 7.3 Founder and name
+- it has a public INSDC assembly, cited by accession with version;
+- it has linked public short reads (a hybrid with short reads is eligible);
+- it passes the structural gates: default, depth at least 20x, contig N50 at least
+  10 kb, at most 500 contigs, genome size in the species range;
+- its profile is computed after the **per-base mask**.
 
-Each component is named after its **founder**: the member with the earliest
-publication timestamp, ties broken by the lexicographically smallest profile hash.
-This is the priority rule of biological nomenclature.
+The per-base mask maps the genome's own short reads to its own assembly and sets to N
+every base with depth under 10, or where fewer than 90% of the reads that cover the
+base carry the assembly base (record 0007). The spec version
+pins the aligner and its version. Section 2.3 then discards every window that holds an
+N.
 
-The founder identifier is the first 64 bits of the founder's profile hash. It MAY be
-abbreviated to the shortest unique prefix for display, as git abbreviates commits, but
-the full value is canonical.
+Genomes with ONT reads only are not eligible in this version. This is to be revisited
+after validation study 3.
 
-OPEN: the display encoding. Base32 gives `K7F2QX...`, which converges but is not
-sayable or memorable. A proquint-style pronounceable rendering of the same bits, 16
-bits per five-letter word, gives `lusab-babad`, costs nothing in convergence, and can
-be spoken. Neither is ordered, which is a real loss against integer SNP addresses.
-A third option is to name founders by INSDC accession, which is human-tractable but
-makes the name depend on a database rather than on the genome. Implement the bits
-once and the rendering behind a trait, so this decision is cheap to change.
+Private isolates MUST apply the same mask before a record is published. A private
+isolate with ONT reads only uses a provisional ONT mask: its own long reads mapped to
+its own assembly, with the same limits (depth 10, 90% of reads carry the assembly base). Its
+record MUST carry the flag `ont-only`, because ONT consensus errors that pass the mask
+enter `d`. Validation study 3 reviews this rule.
 
-### 7.4 Address format
+### 7.3 Leader rule
 
-One field per threshold, coarse to fine. Canonical short form omits repeated
-founders, since the ladder is fixed by the spec version:
+1. Sort the eligible genomes of one species by the snapshot in which each first
+   became eligible (7.6), then by INSDC first-public date, then by the smaller
+   profile hash.
+2. Take each genome in turn. For each level from 250 down to 0, look only at the
+   founders inside the genome's cluster at the next coarser level (at 250, all
+   founders of the species).
+3. Among those founders, take the earliest one with filtered `d <= t`, `n` at least
+   0.90 of the smaller profile, and with the genome passing the structural gates. That
+   founder is the genome's cluster at level `t`.
+4. If there is none, the genome founds a cluster at level `t` and at every finer
+   level.
+
+Filtered `d` (section 4) assigns founders. Unfiltered `d` is reported as well.
+
+A private isolate follows steps 2 and 3 with the current snapshot (7.6). It never
+founds a cluster. Where it would, it gets a provisional name (7.5).
+
+Within one spec version, a founder never changes and a label never merges or splits.
+A founder that INSDC suppresses stays a founder, with a flag. Only a new spec major
+version can retire it.
+
+### 7.4 Record
+
+Each published isolate has a machine-readable **record**. It MUST carry:
+
+- the spec version and the snapshot ID;
+- the label (7.5);
+- for each level: the founder accession, filtered and unfiltered `d`, and `n`;
+- an **anchor block**, dated: the accession, `d` and `n` for the 3 nearest eligible
+  genomes;
+- the read platform and a statement that the mask was applied;
+- the profile hash.
+
+### 7.5 Label
+
+The **label** is the short form for people. Example:
 
 ```
-cast:1/t250.K7F2QX/t25.R9TD4X/t5.B2NW8H
+SAL1-L12045:3.1.1.2.1
 ```
 
-Read as: in the lineage founded by K7F2QX, in the sublineage founded by R9TD4X, in
-the 5 SNP cluster founded by B2NW8H.
+- `SAL`: species code, from a fixed table in the spec.
+- `1`: spec major version.
+- `L12045`: the t50 founder, numbered in date order across the species. The record
+  holds the t250 and t100 founders above it.
+- `3.1.1.2.1`: levels t25, t10, t5, t2 and t0, each numbered in date order inside its
+  parent.
 
-### 7.5 Merging
+A label MAY be cut at any level: `SAL1-L12045:3.1` is a t10 cluster. A lab MAY add
+free text such as `(Enteritidis)`. Matching MUST NOT use it.
 
-When a new isolate bridges two components at threshold `t`, the merged component takes
-the older founder's name. The younger name MUST be recorded in the index as a synonym
-of the older from that date, and MUST remain resolvable forever.
+Where a private isolate would found a cluster, the label ends with a provisional part
+`P-<LABCODE>-<counter>`, for example `SAL1-L12045:3.P-LABX-7`. Provisional parts do not
+converge between labs. After deposit, the provisional name stays as a synonym of the
+public label.
 
-Consequences that implementations and documentation must state plainly:
+### 7.6 Snapshots
 
-- An isolate's address changes when its cluster is absorbed. Unlike LIN codes, a CAST
-  address is not immutable once assigned. Consumers MUST resolve addresses through the
-  synonym record rather than string-matching them.
-- Chaining under single linkage is permanent: once two clusters merge through an
-  intermediate, nothing in the scheme separates them again.
-- Convergence is eventual and conditional on nodes holding the same isolates. A node
-  that has not yet mirrored a bridging isolate will legitimately show two clusters
-  where a better-informed node shows one. A quoted name SHOULD carry the index state
-  it was computed against.
+Label integers depend on the list of eligible genomes. INSDC changes after the fact,
+so the list is frozen by a monthly **snapshot**: a published list of eligible
+accessions with a cut-off date. Anyone can recompute it from INSDC and the spec. A
+genome that becomes eligible late (for example, reads linked after the cut-off) enters
+the next snapshot. It is processed after every genome of earlier snapshots, so it
+never changes a label already given.
+
+### 7.7 Exclusion and confirmation
+
+For any genome F named in the record of isolate B, a lab that holds isolate A can
+compute `d(A, F)`. Let `L` be the largest value of `|d(A,F) - d(B,F)|` over all such F.
+
+- **Excluded** at level `t`: `L > t + m`. Default margin `m = 2` SNPs, to be set per
+  species by validation.
+- **Candidate**: otherwise.
+- **Confirmed**: `d(A, B) <= t`, computed directly after a private exchange.
+
+Public records MUST NOT be used to confirm a match.
+
+Known limit: if `r` is the distance from A or B to the nearest F, then `L >= d(A,B) -
+2r`. Thus B is surely excluded only above `t + 2r`. The rule is exact only if A, B and
+F share the same sites, so false exclusions are possible; `m` covers this.
+
+For a new clone with no close eligible genome, labs SHOULD deposit one sentinel isolate
+early, so that it founds the clone for all labs. Where a lab cannot deposit, two labs
+MAY exchange one isolate privately and use it as F.
+
+### 7.8 Version change
+
+A new spec major version MUST publish an old-to-new label map. Labs SHOULD publish both
+labels for 12 months.
+
+### 7.9 Known limits
+
+- Two isolates closer than `t` can fall under two founders at a boundary. The `d`
+  values in the record show this.
+- A new clone has only coarse levels until a genome of it becomes eligible.
+- The snapshot list is a small shared object. Someone must publish it. Anyone can
+  check it.
+- Lineage numbers can be large in diverse species. This is not measured.
 
 ---
 
@@ -263,10 +350,14 @@ at least:
   operating systems;
 - `d(A, A) = 0`, symmetry, and invariance of `d(A, B)` under insertion of unrelated
   isolates;
-- recombination filter behaviour on a fixture with a known import;
+- recombination filter behaviour on a fixture with a known import, with identical
+  filtered `(d, n)` for (A, B), for (B, A), and for B with every contig
+  reverse-complemented and the contig order reversed;
 - sketch reproducibility, bit for bit, from the same profile;
-- name convergence: the same isolate set in any order yields the same names, and
-  growth produces only merges.
+- name convergence: the same snapshot in any input order yields the same labels, and
+  a later snapshot never changes a label already given;
+- exclusion: no isolate within `t` of another is excluded on a fixture with known
+  distances.
 
 This suite is the real deliverable of the spec. Without it, two implementations will
 diverge silently and the whole premise fails.

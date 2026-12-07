@@ -1,0 +1,8 @@
+accession	description	records	length	non_ACGT	sha256_upper_seq	single_copy_sites
+NC_000913.3	Escherichia coli str. K-12 substr. MG1655, complete genome	1	4641652	0	e999dceccb76562d40e49a10d9e6d4cf1c05d184f4f80b92bb32d4a2420c11d0	4523400
+NC_000962.3	Mycobacterium tuberculosis H37Rv, complete genome	1	4411532	0	72cab373ca5626cda25fae724432fd4da863ebeac9462f18b151c7a889be8284	4312179
+NC_002745.2	Staphylococcus aureus subsp. aureus N315, complete sequence	1	2814816	0	d49d2fabfe92dc0dfe40dd38fa2603186aa47a30bbd99b87c60b7f085d6b7224	2719511
+NC_002755.2	Mycobacterium tuberculosis CDC1551, complete sequence	1	4403837	175	8a51c688571df202f72dce3bf5fdf4fa3e469f22bcdeb0bbbcf648de6efbba1b	4313423
+NC_002758.2	Staphylococcus aureus subsp. aureus Mu50, complete sequence	1	2878529	0	795ab22a05d8da2c28667ab6bb03225897c58022e1196c3751f4d408fad2f02a	2793789
+NC_007779.1	Escherichia coli str. K-12 substr. W3110, complete sequence	1	4646332	0	1dd7c87af0a250510a4280edf0c22bbfdc1bb231b9e3dee14a8e84689d92f261	4516883
+NC_009525.1	Mycobacterium tuberculosis H37Ra, complete sequence	1	4419977	0	85dcb9c7920ccb324fb5fa2ee4ff0a36843ae1a447e7c1b99d4c054913c202c1	4317957
