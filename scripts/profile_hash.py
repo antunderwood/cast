@@ -1,0 +1,25 @@
+"""Profile hash of an expected profile under the record 0010 layout.
+
+Usage: python3 scripts/profile_hash.py tests/expected/m1/tiny_profile_a.tsv [...]
+
+Input: a TSV with header "site_id<TAB>allele". This is the reference
+construction in docs/decisions/0010-profile-file-layout.md; it shares no code
+with the Rust crate. tests/feedback_m1.rs holds the hashes it prints.
+"""
+import hashlib
+import struct
+import sys
+
+
+def profile_hash(sites, version="cast:1", k=31, input_type=0):
+    sites = sorted((i, "ACGT".index(a)) for i, a in sites)
+    b = b"CASTPROF" + bytes([len(version)]) + version.encode() + bytes([k, input_type])
+    b += struct.pack("<Q", len(sites))
+    b += b"".join(struct.pack("<Q", (i << 2) | a) for i, a in sites)
+    return hashlib.sha256(b).hexdigest()
+
+
+if __name__ == "__main__":
+    for path in sys.argv[1:]:
+        rows = [line.split("\t") for line in open(path).read().splitlines()[1:]]
+        print(path, profile_hash((int(i), a) for i, a in rows))

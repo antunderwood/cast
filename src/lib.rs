@@ -1,0 +1,26 @@
+//! CAST: context-addressed site typing.
+//!
+//! A *site* is the middle base of an odd-length k-mer. Its identifier is the two
+//! flanks, 2 bits per base, canonicalised over strands (docs/SPEC.md section 2).
+//! A *profile* is the set of (site, allele) pairs whose flanks occur once in that
+//! genome. The distance between two isolates is the number of shared sites with
+//! different alleles, `d`, always given with the number of shared sites, `n`.
+//!
+//! The 2-bit split k-mer idea follows SKA (Harris 2018) and ska.rust; this crate
+//! does not yet depend on ska.rust (milestone 1, ticket 7 compares with it).
+
+pub mod distance;
+pub mod io;
+pub mod profile;
+
+pub use distance::{distance, Comparison, VersionError};
+pub use io::{read_assembly, read_profile, write_profile, CastIoError, Contig};
+pub use profile::{
+    profile_assembly, InputType, Profile, ProfileError, Site, SitePosition, WindowCounts,
+};
+
+/// Spec version written into every profile (docs/SPEC.md section 1).
+pub const SPEC_VERSION: &str = "cast:1";
+
+/// Default k-mer length: 15-base flanks either side of the site (docs/SPEC.md 2.1).
+pub const DEFAULT_K: usize = 31;
