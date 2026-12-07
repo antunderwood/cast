@@ -1,7 +1,8 @@
 name: parity
 
 # PoC parity (milestone 1 ticket 5, tests/parity_poc.rs): exact parity with the
-# Python PoC on the 70 simulated assemblies, and the accuracy report. Ignored in
+# Python PoC on the 70 simulated assemblies, and the accuracy report with three
+# gated bounds (issue 32). Ignored in
 # the normal test run because it needs about 90 MB of simulated data. Runs on PRs
 # that can change a profile or the expected values, and by hand (Actions, parity,
 # Run workflow). Linux only: macOS runs on demand in the ci workflow (Ant,
@@ -9,8 +10,10 @@ name: parity
 # but break parity together are caught.
 #
 # What a green run means: Rust profiles and d and n equal the committed PoC
-# values exactly. It does not verify the biology: the simulated set has no N,
-# IUPAC or diverged repeats, and the accuracy tables are printed, not asserted.
+# values exactly, and on the 703 clonal pairs no d is above the simulated truth
+# or more than 1 below it (issue 32; the truth comes from the simulator, not
+# from the profile or distance code). It does not verify all of the biology: the simulated set has
+# no N, IUPAC or diverged repeats, and the other accuracy tables are a report.
 # If you add an input of tests/parity_poc.rs, add its path below.
 on:
   push:

@@ -7,8 +7,10 @@
 # unless SIM_DIR already holds a complete set, then runs the ignored tests in
 # tests/parity_poc.rs in release mode. With no SIM_DIR, a temporary folder is used
 # and removed at the end. Expected values are in tests/expected/m1/ (ticket 1).
-# The accuracy tables are a report, not a gate. Needs python3 with numpy (for
-# poc/sim.py) and cargo. Prints its run time at the end.
+# The accuracy tables are a report, except three bounds on the clonal pairs that
+# fail the run (issue 32): no d above the true distance, no d more than 1 below
+# it, and a total undercount of at most 39. Needs python3 with numpy (for poc/sim.py) and cargo. Prints its run
+# time at the end.
 set -euo pipefail
 
 root="$(cd "$(dirname "$0")/.." && pwd)"
