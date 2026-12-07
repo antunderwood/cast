@@ -157,3 +157,18 @@ Scoping note: `docs/scoping/2026-12-04-reference-swap-study.md`. Decision record
   - T1 (near, Mash about 0.001): E. coli 0 of 4 (shift -1.5); Campylobacter 0 of 100 (0); Enteritidis 3 of 4,164 (0). Reverse direction (pairs above 10 on T0 that fall to 10 or below on T1): Enteritidis 35, 5 without the mixed-sample isolates.
   - T2 (mid): E. coli 4 of 4 (+15); Campylobacter 70 of 100 (0.70, CI 0.46 to 0.89; +13); Bareilly 154 of 154 (+53); Listeria 201 of 239 (0.84, CI 0.73 to 0.92; +12); Enteritidis 4,118 of 4,164 (0.99; +21).
   - T3 (far): all close pairs in every set (shifts +35 to +181).
+- Repeat downsample (`12_seed_replicate.py work results/seed_replicate`; rasusa seed 43 vs 42, T0 only): among pairs within 10 SNPs, d changed for 17 of 244 Listeria pairs (by 0 to 1) and 14 of 100 Campylobacter pairs (by -1 to 2). 0 pairs cross t10. For distant pairs, d changed by up to 6 (Listeria) and 21 (Campylobacter). Read sampling alone moves close-pair distances by at most 2 SNPs.
+
+## Findings (2026-12-07)
+
+Status: pre-specified study, with review-driven post hoc checks labelled as such. Snippy 4.6.0 defaults. Within-species only; recombination not addressed.
+
+1. A reference from the same lineage gives the same outbreak clusters. Among pairs within 10 SNPs on the outbreak's own genome, a near genome (Mash about 0.001) excluded 0 of 4 (E. coli), 0 of 100 (Campylobacter) and 3 of 4,164 (S. Enteritidis). This is inside the read-sampling noise (close-pair shifts of at most 2 SNPs). Most remaining near-reference disagreements in Enteritidis came from 8 isolates that look mixed (38 crossings fall to 7 without them).
+2. A reference from another lineage or serovar breaks outbreak clusters. On the mid reference, 70% to 100% of close pairs exceed 10 SNPs (median shift +12 to +53). On the far reference, 100% do (+35 to +181).
+3. These extra differences are false. Simulated S. Bareilly isolates with known point mutations gained 18 to 76 SNPs on the mid reference and 50 to 138 on S. Poona, while the own reference gave the exact truth for all 154 close pairs.
+4. Mechanism (partly shown): Snippy writes the reference base wherever MAPQ-60 depth is 10 or more and no variant passes. A missed variant call in one isolate therefore reads as a confident reference call, and the pair gains a difference. These sites cluster next to low-coverage and uncalled positions in regions that differ between lineages. Masking 100 bp around uncalled sites removes about 70% of crossings in arm 1 and 35% in Enteritidis, so it is not the whole cause. Depth lowers the inflation (Listeria far reference +181 to +129 at 100x) but does not remove it.
+5. The frozen headline (52% of all arm 1 pairs and 40% of Enteritidis pairs cross t10) is correct as computed, but it equals the share of close pairs in each set. It does not measure reference sensitivity and should not be quoted alone.
+
+Implication for CAST: the risk to cross-border comparison is real when labs use references from different lineages, and absent when they use a close reference. CAST's case is that no lab has to agree on, or find, a close reference per lineage. This study measured a mapping pipeline, not CAST. CAST must still show that its distances match close-reference distances, including in regions that differ between lineages.
+
+Limits: one genome per tier (reference-pick variance not in the intervals); T2 and T3 are other serovars or lineages, so they are a stress test; the simulated truth set has no pair between 5 and 26 SNPs and covers one species; arm 1 sets are small (E. coli 9 isolates).
