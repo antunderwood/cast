@@ -22,7 +22,8 @@ jobs:
             os: ubuntu-latest
             arch: x86_64
           - name: macOS arm64 tests
-            os: macos-14
+            # macos-latest is arm64; the Platform step checks it.
+            os: macos-latest
             arch: arm64
     steps:
       - uses: actions/checkout@v4
