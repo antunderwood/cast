@@ -25,6 +25,11 @@ enum Command {
         /// k-mer length (odd, 3 to 31). A non-default k cannot be compared with k = 31.
         #[arg(long, default_value_t = cast::DEFAULT_K)]
         k: usize,
+        /// Threads; contigs are shared out among them. The output is the same for
+        /// every thread count. Only the scan of the contigs runs in parallel, so
+        /// the gain in speed is small.
+        #[arg(long, default_value_t = 1, value_parser = clap::value_parser!(u16).range(1..))]
+        threads: u16,
     },
     /// d and n for every pair of the given profiles, as TSV on stdout.
     ///
@@ -57,10 +62,11 @@ fn run() -> Result<()> {
             assembly,
             output,
             k,
+            threads,
         } => {
             let contigs = cast::read_assembly(&assembly)?;
             let seqs: Vec<Vec<u8>> = contigs.into_iter().map(|c| c.seq).collect();
-            let (profile, counts) = cast::profile_assembly(&seqs, k)
+            let (profile, counts) = cast::profile_assembly_threads(&seqs, k, threads as usize)
                 .with_context(|| format!("profiling {}", assembly.display()))?;
             if counts.windows == 0 {
                 eprintln!(

@@ -17,7 +17,8 @@ mod site;
 pub use distance::{distance, Comparison, VersionError};
 pub use io::{read_assembly, read_profile, write_profile, CastIoError, Contig};
 pub use profile::{
-    profile_assembly, InputType, Profile, ProfileError, Site, SitePosition, WindowCounts,
+    profile_assembly, profile_assembly_threads, InputType, Profile, ProfileError, Site,
+    SitePosition, WindowCounts,
 };
 
 /// Spec version written into every profile (docs/SPEC.md section 1).
