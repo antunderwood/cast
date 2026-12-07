@@ -48,3 +48,12 @@ Scope set by the thread: design options with trade-offs, prior art, a prototype 
 - Post hoc, descriptive only: after the first run I added the count and median gap of brackets with the same sequence in both genomes, to support one sentence in the README.
 - `compare_dnadiff.py` is written before any dnadiff output exists. `check_units.py` section 6 tests it on a synthetic pair with known edits. It passes. With 2 truth SNPs removed from the truth file, it reports both (negative control, run once, not kept in the file).
 - `rescue.py`: `bracket_rescue` and `compare_all` gained an optional per-bracket detail output. The default output does not change.
+
+## 2026-12-07: R2 against MUMmer dnadiff
+
+- Ant chose "Install MUMmer 4.0.1 from Bioconda here" on the 2026-12-07 card. I downloaded Bioconda `mummer4-4.0.1-pl5321h9948957_0.tar.bz2` into the session scratch folder (SHA-256 6fcd9dfd78487a2ffc9e5ade93c51115cf5ca62a5e1b64e7265606583cd5d05d, as in the channel index), extracted it, and replaced the install-prefix placeholder in `dnadiff` as conda does. No system change. nucmer 4.0.1, DNAdiff 1.3, run with the system perl 5.38.2 (the package asks for perl 5.32).
+- dnadiff with default settings on the 4 pairs of `real_pairs.py` (about 5 s per pair). Reports in `results/dnadiff/`. Then `show-snps -rlTH` on each `.1delta` for the diagnosis.
+- `python3 -I compare_dnadiff.py REAL DD results`: `results/dnadiff_compare.md`. The script and its unit check were written before any dnadiff output existed. After the first run I added the "same locus" and "agreement" summary tables (post hoc, descriptive; the per-pair TSV did not change), and split the code into a classify step and a summary step (same output).
+- `python3 -I diagnose_dnadiff.py REAL DD`: `results/diagnose_dnadiff.txt`. Post hoc by design: the cause rule (not aligned, other B copy, repeat, alignment, in that order) was written after I saw the disagreements. Gene labels come from the NCBI feature tables of H37Rv and N315.
+- Checked by hand: the N315 bracket with 35 R2 gap events holds 45 extra Mu50 bases in 40 small insertions (dnadiff agrees: indels only), so it is not a DP fault. The prophage at 2.01 to 2.05 Mb in N315 carries scn, sak, phage structural genes and an integrase (feature table).
+- The first line of each saved report names the input files; I replaced the scratch folder path there with `REAL/`. Nothing else in the reports changed.

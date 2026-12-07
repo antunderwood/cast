@@ -1,6 +1,6 @@
 # Recover SNPs that CAST loses next to other variants
 
-Design study, 2026-12-05 to 2026-12-07. Simulated data, plus a first pass on 4 public genome pairs with no comparator yet. Python prototype for design, not for release (CLAUDE.md: the implementation is Rust).
+Design study, 2026-12-05 to 2026-12-07. Simulated data, plus 4 public genome pairs compared with MUMmer dnadiff. Python prototype for design, not for release (CLAUDE.md: the implementation is Rust).
 
 ## Answer
 
@@ -9,9 +9,9 @@ I recommend **bracket alignment (R2)**, together with two fixes to the recombina
 - **Targeted simulations.** R2 counted 100% of SNP pairs 1 to 15 bp apart and 94.2 to 100% of SNPs 2 to 10 bp from an indel. At 5 SNPs per 100 bases, it counted 99.3% of SNPs. Exact CAST counted 0%, 0% and 18.5%. R2 made no false SNPs from indels alone.
 - **PoC outbreak.** R2 changed no clonal outbreak pair. For pairs 51 to 2,000 SNPs apart, filtered `d` equalled truth in 52.9% of pairs (exact CAST: 17.8%).
 - **Recombination filter.** SPEC 4 as written depends on contig orientation and contig breaks, and R2 makes imports raise its threshold. With the two fixes (F1, F2), exact CAST and R2 agreed on all 77 recombinant pairs. A re-assembly by a second lab then moved filtered `d` only by its 2 base errors. Under SPEC 4 as written, exact CAST moved by up to 16.
-- **Real genomes, first pass.** On 4 public pairs of closed genomes, R2 added 0 to 674 SNPs before the filter, and 0 to 102 after F1. Most added SNPs sit in dense clusters that the filter masks. This pass has no truth.
+- **Real genomes against MUMmer dnadiff.** On 4 public pairs of closed genomes, R2 found 96.6 to 100% of the dnadiff SNPs at the loci that both compare (exact CAST: 31.9 to 100%). Most R2 calls that dnadiff does not report sit in stretches that dnadiff does not align, or in repeats. In *E. coli* K-12 MG1655 against W3110, all three methods gave the same 7 SNPs.
 
-R2 is the anchor-and-align method of MUMmer and andi, with CAST sites as anchors; it is not a new algorithm. It needs the assemblies, not only the profiles, at the comparison step. I tested it on simulated genomes, and ran a first pass on real genomes. The check against MUMmer dnadiff on the real pairs is ready but has not run. It should come before a decision record.
+R2 is the anchor-and-align method of MUMmer and andi, with CAST sites as anchors; it is not a new algorithm. It needs the assemblies, not only the profiles, at the comparison step. I tested it on simulated genomes and on 4 real genome pairs against MUMmer dnadiff.
 
 ## Why sites disappear next to other variants
 
@@ -253,31 +253,48 @@ Adoption changes the definition of `d`, so it needs a new spec version (`cast:2`
 6. **SPEC 8:** add conformance vectors: the four cluster cases of the 2026-12-04 review, adjacent 2- to 4-base changes, a SNP next to an indel, an insertion plus a deletion, and reversed contigs.
 7. **Version pins:** the costs, the tie-break order, the caps and the filter variant.
 
-## Real genomes: first pass (comparator not yet run)
+## Real genomes: R2 against MUMmer dnadiff
 
-I ran exact CAST and R2 on 4 pairs of public closed genomes, chromosomes only (`results/real_pairs.md`). The accessions and SHA-256 checksums are in `results/real_pairs_inputs.tsv`. This pass has no truth. The comparison with MUMmer dnadiff (`compare_dnadiff.py`) is written, and it passes a unit check on a synthetic pair with known edits. It has not run, because MUMmer is not installed in this environment.
+I compared exact CAST and R2 with MUMmer dnadiff on 4 pairs of public closed genomes, chromosomes only. The accessions and SHA-256 checksums are in `results/real_pairs_inputs.tsv`. dnadiff came from MUMmer 4.0.1 (Bioconda build pl5321h9948957_0) with its default steps: nucmer `--maxmatch`, a 1-to-1 filter, and SNPs in uniquely aligned sequence only (`show-snps -C`). dnadiff is a comparator, not truth. It aligns whole genomes, and repeats can mislead it too. Tables: `results/real_pairs.md`, `results/dnadiff_compare.md`. Causes of each disagreement: `results/diagnose_dnadiff.txt`.
 
-| Pair (A vs B) | exact `d` (`n`) | R2 `d` (`n`) | R2 indel events | exact F1 `d` | R2 F1 `d` | R2 F2 `d` |
-|---|---:|---:|---:|---:|---:|---:|
-| *M. tuberculosis* H37Rv vs H37Ra | 83 (4,304,639) | 154 (4,357,943) | 51 | 72 | 75 | 75 |
-| *M. tuberculosis* H37Rv vs CDC1551 | 940 (4,249,077) | 1,170 (4,322,153) | 269 | 923 | 1,025 | 1,006 |
-| *E. coli* K-12 MG1655 vs W3110 | 7 (4,515,768) | 7 (4,568,758) | 6 | 7 | 7 | 7 |
-| *S. aureus* N315 vs Mu50 | 296 (2,688,478) | 970 (2,731,522) | 123 | 188 | 203 | 202 |
+| Pair (A vs B) | exact `d` (`n`) | R2 `d` (`n`) | R2 indel events | exact F1 `d` | R2 F1 `d` | R2 F2 `d` | dnadiff SNPs |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| *M. tuberculosis* H37Rv vs H37Ra | 83 (4,304,639) | 154 (4,357,943) | 51 | 72 | 75 | 75 | 160 |
+| *M. tuberculosis* H37Rv vs CDC1551 | 940 (4,249,077) | 1,170 (4,322,153) | 269 | 923 | 1,025 | 1,006 | 1,630 |
+| *E. coli* K-12 MG1655 vs W3110 | 7 (4,515,768) | 7 (4,568,758) | 6 | 7 | 7 | 7 | 7 |
+| *S. aureus* N315 vs Mu50 | 296 (2,688,478) | 970 (2,731,522) | 123 | 188 | 203 | 202 | 1,168 |
 
-1. **Most SNPs that R2 adds sit in dense clusters, and the filter masks them.** After F1, R2 adds 3 SNPs to H37Rv vs H37Ra, none to MG1655 vs W3110, 15 to N315 vs Mu50 and 102 to H37Rv vs CDC1551. The filter also masks some exact SNPs: 11 of 83 in H37Rv vs H37Ra, and 108 of 296 in N315 vs Mu50. *M. tuberculosis* shows little or no recombination, so its masked clusters are more likely mutation hotspots or sequence errors in the older assemblies than imports. I did not check which.
-2. **R2 compares 43,044 to 73,076 more positions per pair (1.1% to 1.7% of genome A).** In MG1655 vs W3110, 1,504 brackets have the same sequence in both genomes (median gap 5 bases). Their positions are not shared sites because their flanks occur more than once in a genome, or are palindromic. R2 compares such repeat positions when unique anchors bracket them in both genomes. So R2 also changes which repeat positions count in `n`.
-3. **Published counts are context, not truth, because they used older sequence versions.** Zheng et al. (2008) found 198 SNVs between H37Ra and H37Rv. Hayashi et al. (2006) confirmed 8 short differences between W3110 and MG1655 by sequencing of PCR products. They traced 243 other differences to errors in the older MG1655 sequence. In that pair, R2 finds 7 substitutions and 6 indel events.
-4. **The filter result holds on real data.** The swapped pair (B, A) gave the same values for every method in 4 of 4 pairs. With B reverse-complemented, filtered `n` under SPEC 4 as written (record 0002) changed in 3 of 4 pairs, for exact CAST and for R2. F1 and F2 did not change. Filtered `d` did not change in these 4 pairs.
-5. **Unresolved brackets.** Each pair had 40 to 109 brackets over the caps, with 65 to 101 kb of sequence. The caps are: gap over 1,000 bp, length difference over 50 bp, an ambiguous base, or over 20% substitutions. Neither method compares these regions. I did not check what they contain.
+"Same locus" below means a CAST shared site or an R2 bracket that dnadiff pairs with the same B position as CAST. Inside a gapped bracket the comparison is by count, not by position, because R2 has no traceback.
+
+| Pair | dnadiff SNPs at the same locus | found by exact CAST | found by R2 | R2 calls not in dnadiff | dnadiff SNPs that CAST does not compare |
+|---|---:|---:|---:|---:|---:|
+| H37Rv vs H37Ra | 147 | 82 (55.8%) | 142 (96.6%) | 12 of 154 | 13 |
+| H37Rv vs CDC1551 | 1,182 | 937 (79.3%) | 1,154 (97.6%) | 16 of 1,170 | 320 |
+| MG1655 vs W3110 | 7 | 7 (100%) | 7 (100%) | 0 of 7 | 0 |
+| N315 vs Mu50 | 900 | 287 (31.9%) | 896 (99.6%) | 74 of 970 | 254 |
+
+1. **Where both methods compare the same bases, R2 finds what dnadiff finds.** R2 found 96.6 to 100% of the dnadiff SNPs at the same locus. Exact CAST found 31.9 to 100%. In *E. coli* K-12, exact CAST, R2 and dnadiff gave the same 7 SNPs at the same positions.
+2. **Most R2 calls that dnadiff does not report are differences of scope.** Of 102 such calls in 3 pairs, 60 sit in stretches that no single dnadiff 1-to-1 alignment covers, for example a 439 bp stretch at about 93% identity in an *S. aureus* prophage. 19 sit in repeats that the dnadiff unique filter removes. 19 come from different alignment choices. 4 come from paralogs: CAST paired a site with a different copy of a repeat than dnadiff did. Exact CAST has the same paralog weakness, because flanks that occur once in each genome do not prove that the two copies are orthologous.
+3. **R2 calls fewer SNPs than dnadiff in 37 cases, all alignment choices.** Most are in PE_PGRS genes, where the two aligners place substitutions and indels differently. Both alignments are valid, and the R2 costs decide such cases.
+4. **dnadiff has its own errors in repeats.** In H37Rv vs CDC1551, dnadiff pairs 128 H37Rv bases with a different CDC1551 position than CAST does. 92 lie in the 4.4 kb direct repeat (DR) region at 3.12 Mb, mostly at offsets of 70 to 75 bp. 20 lie in a 1,260 bp duplicated segment in PE_PGRS28, where dnadiff pairs the other copy. 16 lie in the paralogous esx genes and in PE_PGRS53. At 109 of these positions, the H37Rv 31-mer occurs once in each genome with the same middle base. These dnadiff SNPs are most likely alignment slips in repeats.
+5. **CAST does not compare 0 to 22% of the dnadiff SNPs.** They sit in brackets over the caps, or between anchors that are not neighbours in both genomes. In *M. tuberculosis* most are in PE/PPE genes and in the DR region. In *S. aureus*, 248 of 254 are in the prophage at 2.01 to 2.05 Mb that carries *sak* and *scn*. R2 does not change this: it is the cost of the single-copy rule and the caps.
+6. **One stretch shows likely sequence errors.** In N315 vs Mu50, a 206 bp stretch in N315 is 251 bp in Mu50: Mu50 has 45 extra bases in 40 small insertions spread along it. dnadiff reports only indels there. R2 reports 4 SNPs and 35 indel events. The pattern suggests base errors in one of the two 2001 assemblies. A cap on indel events per bracket would make R2 skip such stretches.
+7. **Close pairs change little.** In MG1655 vs W3110 all methods agree. In H37Rv vs H37Ra, F1 masks most SNPs that R2 adds, and R2 adds 3 SNPs to exact CAST after the filter (72 to 75).
+8. **The filter result holds on real data.** The swapped pair (B, A) gave the same values for every method in 4 of 4 pairs. With B reverse-complemented, filtered `n` under SPEC 4 as written (record 0002) changed in 3 of 4 pairs, for exact CAST and for R2. F1 and F2 did not change.
+
+Published counts used older sequence versions, so I used them as context only. Zheng et al. (2008) found 198 SNVs between H37Ra and H37Rv. Hayashi et al. (2006) confirmed 8 short differences between W3110 and MG1655, and traced 243 other differences to errors in the older MG1655 sequence.
+
+For outbreak calls, this check supports R2 where it matters most: on the bases that both methods compare, R2 agrees with an established whole-genome aligner, and close pairs barely move. It also names two open points for a `cast:2` decision: paralogs (shared with exact CAST) and stretches with many indels.
 
 ## Limits of this study
 
-- **Simulated genomes only.** The targeted genomes are uniform random sequence, without the repeat structure of real genomes. The PoC population has IS copies, accessory genes and fragmented assemblies, but no real assembly errors beyond 2 injected substitutions per lab B copy.
+- **Simulated genomes for the main tests.** The targeted genomes are uniform random sequence, without the repeat structure of real genomes. The PoC population has IS copies, accessory genes and fragmented assemblies, but no real assembly errors beyond 2 injected substitutions per lab B copy.
 - **Some cases are ambiguous by nature:** a SNP 2 bp from an indel, adjacent 3- and 4-base changes, and an insertion plus a deletion a few bases apart. Any sequence-only method needs a convention there, and the costs are that convention.
 - **Contig ends.** SNPs within 15 bp of a contig end stay lost, as in exact CAST, because a bracket must sit inside one contig in each genome.
 - **No sketches, no raw reads.** The rescue needs the sequence between anchors. For reads with no assembly, a graph method run on the two isolates alone would be needed.
-- **No real-data comparator yet.** The first pass on 4 public pairs has no truth. The MUMmer dnadiff comparison is ready but has not run.
+- **Real data: 4 pairs, old assemblies, no truth.** The genomes are Sanger-era assemblies, first published from 1997 to 2008, and some carry base errors. dnadiff is a comparator, not truth, and it fails in some repeats. Inside gapped brackets the comparison is by count, not by position.
 - **Filter fixes: 296 PoC pairs and 4 real pairs.** On the real pairs I tested symmetry and orientation only, not accuracy.
+- **Paralogs.** A site whose flanks occur once in each genome can still pair two non-orthologous copies of a diverged repeat. This study saw 4 such calls in 4 pairs (2 at exact sites, 2 in R2 brackets), and did not test a fix.
 - **Python prototype.** The Rust implementation would follow milestone 1.
 
 ## Sources
@@ -299,6 +316,7 @@ I ran exact CAST and R2 on 4 pairs of public closed genomes, chromosomes only (`
 - Zimenkov D, Ushtanit A 2025. Dinucleotide codon substitutions as a signature of diversifying selection in *Mycobacterium tuberculosis*. Frontiers in Molecular Biosciences 12. [doi:10.3389/fmolb.2025.1511372](https://doi.org/10.3389/fmolb.2025.1511372). Abstract only read.
 - Drake JW 2007. Mutations in clusters and showers. PNAS 104:8203. [doi:10.1073/pnas.0703089104](https://doi.org/10.1073/pnas.0703089104)
 - Zheng H et al. 2008. Genetic basis of virulence attenuation revealed by comparative genomic analysis of *Mycobacterium tuberculosis* strain H37Ra versus H37Rv. PLoS ONE 3:e2375. [doi:10.1371/journal.pone.0002375](https://doi.org/10.1371/journal.pone.0002375)
+- Marçais G et al. 2018 (above) for MUMmer 4 and dnadiff.
 - Hayashi K et al. 2006. Highly accurate genome sequences of *Escherichia coli* K-12 strains MG1655 and W3110. Molecular Systems Biology 2:2006.0007. [doi:10.1038/msb4100049](https://doi.org/10.1038/msb4100049)
 - Fleischmann RD et al. 2002. Whole-genome comparison of *Mycobacterium tuberculosis* clinical and laboratory strains. Journal of Bacteriology 184:5479. [doi:10.1128/JB.184.19.5479-5490.2002](https://doi.org/10.1128/JB.184.19.5479-5490.2002). The CDC1551 genome.
 - Kuroda M et al. 2001. Whole genome sequencing of meticillin-resistant *Staphylococcus aureus*. Lancet 357:1225. [doi:10.1016/s0140-6736(00)04403-2](https://doi.org/10.1016/s0140-6736(00)04403-2). The N315 and Mu50 genomes.
@@ -320,18 +338,24 @@ python3 diagnose_filter.py DATA
 python3 summarise.py results > results/summary.md
 ```
 
-Real genomes. `REAL` and `DD` are empty folders. Compare the sequences with the checksums in `results/real_pairs_inputs.tsv`. The dnadiff step needs MUMmer 4.0.1.
+Real genomes. `REAL` and `DD` are empty folders. Compare the sequences with the checksums in `results/real_pairs_inputs.tsv`. The dnadiff step needs MUMmer 4.0.1. The feature tables only add gene names to the diagnosis.
 
 ```
 for acc in NC_000962.3 NC_009525.1 NC_002755.2 NC_000913.3 NC_007779.1 NC_002745.2 NC_002758.2; do
   mkdir -p REAL/$acc
   curl -sS "https://eutils.ncbi.nlm.nih.gov/entrez/eutils/efetch.fcgi?db=nuccore&id=$acc&rettype=fasta&retmode=text" > REAL/$acc/$acc.fa
 done
+for acc in NC_000962.3 NC_002745.2; do
+  curl -sS "https://eutils.ncbi.nlm.nih.gov/entrez/eutils/efetch.fcgi?db=nuccore&id=$acc&rettype=ft&retmode=text" > REAL/$acc/$acc.ft
+done
 python3 -I real_pairs.py REAL results
 for p in NC_000962.3:NC_009525.1 NC_000962.3:NC_002755.2 NC_000913.3:NC_007779.1 NC_002745.2:NC_002758.2; do
-  a=${p%:*}; b=${p#*:}; dnadiff -p DD/${a}_vs_${b} REAL/$a/$a.fa REAL/$b/$b.fa
+  a=${p%:*}; b=${p#*:}
+  dnadiff -p DD/${a}_vs_${b} REAL/$a/$a.fa REAL/$b/$b.fa
+  show-snps -rlTH DD/${a}_vs_${b}.1delta > DD/${a}_vs_${b}.snps_noC
 done
 python3 -I compare_dnadiff.py REAL DD results
+python3 -I diagnose_dnadiff.py REAL DD > results/diagnose_dnadiff.txt
 ```
 
-Run times on 4 CPUs (2 worker processes): scenarios about 3 min, PoC population about 24 min, invariants about 6 min, filter check about 7 min plus 3 min for set F, real pairs about 2 min.
+Run times on 4 CPUs (2 worker processes): scenarios about 3 min, PoC population about 24 min, invariants about 6 min, filter check about 7 min plus 3 min for set F, real pairs about 2 min, dnadiff about 20 s, comparison and diagnosis about 1 min. `results/dnadiff/` holds the dnadiff reports.

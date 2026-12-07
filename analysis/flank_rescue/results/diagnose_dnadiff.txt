@@ -1,0 +1,120 @@
+=== M. tuberculosis H37Rv vs H37Ra (NC_000962.3 vs NC_009525.1)
+-- exact CAST mismatches that dnadiff (-C) does not report
+  A 3802995  CAST B 1634940  noC B 3812118 A>C R=0 Q=1  [other B copy; PE_PGRS52]
+-- dnadiff substitutions at a shared site where CAST sees the same base: 0
+-- dnadiff substitutions inside an R2 bracket in A but outside it in B: 0
+-- resolved brackets where the R2 substitution count differs from dnadiff
+  A start-end | B start-end | gap A, gap B | R2 subs, events | dnadiff subs (-C) | noC subs in A range (R or Q > 0) | cause | genes
+  336649-336758 | 338011-338120 | 110, 110 | 11, 3 | 16 | 16 (0) | alignment | PE_PGRS4
+  3123111-3123203 | 3135079-3135194 | 93, 116 | 3, 11 | 0 | 0 (0) | alignment | 4392 bp direct repeat region. This regio, 36 bp direct repeat, 36 out of 36 bp ide
+  3803932-3803975 | 3812608-3812653 | 44, 46 | 3, 1 | 2 | 2 (0) | alignment | htdY
+  3948070-3948640 | 3957330-3957909 | 571, 580 | 7, 1 | 0 | 0 (0) | not aligned | PE_PGRS57
+-- SNP count of each disagreement, by kind and cause
+  R2 over                   alignment      4
+  R2 over                   not aligned    7
+  R2 under                  alignment      5
+  exact extra               other B copy   1
+-- dnadiff substitutions outside the CAST compared space: 13; largest runs (start-end: count, genes):
+  3947753-3949532: 12 (PE_PGRS57)
+  2972961-2972961: 1 (insertion sequence:IS6110-10)
+
+=== M. tuberculosis H37Rv vs CDC1551 (NC_000962.3 vs NC_002755.2)
+-- exact CAST mismatches that dnadiff (-C) does not report
+  A 1983313  CAST B 1974327  not in noC either  [other B copy; PPE24, 78 bp imperfect direct repeat 1,TCCCGCCT]
+  A 3663095  CAST B 3657994  noC B 3657994 A>G R=1 Q=1; noC B 3657994 A>G R=1 Q=1  [repeat; accD5]
+  A 4359147  CAST B 4351469  not in noC either  [alignment; espK]
+-- dnadiff substitutions at a shared site where CAST sees the same base: 109
+  dnadiff B position equals CAST B position: 0
+  B offset dnadiff minus CAST (offset: count): -72: 20, -73: 13, -75: 11, -70: 11, 3602: 10, -71: 9, 3593: 8, 9: 7
+  A runs (start-end: count, genes): 1636927-1637147: 20 (PE_PGRS28, 1260 bp imperfect direct repeat 1, secon), 2030855-2030862: 2 (esxN), 2626004-2626011: 2 (esxO), 3120032-3120428: 78 (4392 bp direct repeat region. This regio, 36 bp direct repeat, 36 out of 36 bp ide), 3928238-3928281: 7 (PE_PGRS53)
+-- dnadiff substitutions inside an R2 bracket in A but outside it in B: 19
+  A runs (start-end: count, genes): 1341083-1341174: 5 (esxL), 3120473-3120502: 14 (4392 bp direct repeat region. This regio)
+-- resolved brackets where the R2 substitution count differs from dnadiff
+  A start-end | B start-end | gap A, gap B | R2 subs, events | dnadiff subs (-C) | noC subs in A range (R or Q > 0) | cause | genes
+  245034-245066 | 245148-245180 | 33, 33 | 2, 0 | 0 | 0 (0) | alignment | mmpL3
+  336649-336725 | 336745-336821 | 77, 77 | 6, 3 | 11 | 11 (0) | alignment | PE_PGRS4
+  580592-580812 | 581982-582179 | 221, 198 | 1, 2 | 0 | 0 (0) | alignment | 77 bp Mycobacterial Interspersed Repetit, regX3
+  1093856-1094554 | 1093871-1094581 | 699, 711 | 26, 7 | 34 | 34 (0) | alignment | PE_PGRS17
+  1095871-1096189 | 1095898-1096228 | 319, 331 | 33, 7 | 41 | 41 (0) | alignment | PE_PGRS18
+  1341087-1341158 | 4052357-4052428 | 72, 72 | 2, 0 | 0 | 3 (0) | other B copy | esxL
+  1488071-1488103 | 1489286-1489317 | 33, 32 | 0, 2 | 2 | 2 (0) | alignment | Rv1324
+  1578609-1578657 | 1578466-1578511 | 49, 46 | 0, 4 | 2 | 2 (0) | alignment | priA
+  2352057-2352094 | 2354326-2354362 | 38, 37 | 2, 2 | 5 | 5 (0) | alignment | intergenic
+  2523177-2523220 | 2520449-2520481 | 44, 33 | 2, 1 | 0 | 0 (0) | alignment | 53 bp inverted repeat between 3' ends of
+  3023462-3023509 | 3018405-3018446 | 48, 42 | 3, 1 | 2 | 2 (0) | alignment | intergenic
+  3122169-3122325 | 3117036-3117193 | 157, 158 | 3, 6 | 0 | 0 (0) | not aligned | 4392 bp direct repeat region. This regio, 36 bp direct repeat, 36 out of 36 bp ide
+  3760724-3760806 | 3752956-3753030 | 83, 75 | 1, 6 | 0 | 0 (0) | alignment | PPE56
+  3934644-3934728 | 3927949-3928033 | 85, 85 | 1, 0 | 0 | 1 (1) | repeat | PE_PGRS54
+-- SNP count of each disagreement, by kind and cause
+  R2 over                   alignment      7
+  R2 over                   not aligned    3
+  R2 over                   other B copy   2
+  R2 over                   repeat         1
+  R2 under                  alignment      28
+  dnadiff extra at a site   alignment      7
+  dnadiff extra at a site   other B copy   102
+  exact extra               alignment      1
+  exact extra               other B copy   1
+  exact extra               repeat         1
+-- dnadiff substitutions outside the CAST compared space: 320; largest runs (start-end: count, genes):
+  3122621-3123247: 108 (4392 bp direct repeat region. This regio, 36 bp direct repeat, 36 out of 36 bp ide)
+  3894588-3895400: 63 (PPE60)
+  3946408-3948965: 48 (PE_PGRS57)
+  1636918-1637264: 26 (PE_PGRS28, 1260 bp imperfect direct repeat 1, secon)
+  2300120-2300206: 26 (pks12)
+  3931587-3937707: 11 (PE_PGRS54, ilvX)
+  1340664-1342581: 7 (esxK, esxL, Rv1199c)
+  2060310-2060526: 7 (Rv1817)
+
+=== E. coli K-12 MG1655 vs W3110 (NC_000913.3 vs NC_007779.1)
+-- exact CAST mismatches that dnadiff (-C) does not report
+-- dnadiff substitutions at a shared site where CAST sees the same base: 0
+-- dnadiff substitutions inside an R2 bracket in A but outside it in B: 0
+-- resolved brackets where the R2 substitution count differs from dnadiff
+  A start-end | B start-end | gap A, gap B | R2 subs, events | dnadiff subs (-C) | noC subs in A range (R or Q > 0) | cause | genes
+-- SNP count of each disagreement, by kind and cause
+-- dnadiff substitutions outside the CAST compared space: 0; largest runs (start-end: count, genes):
+
+=== S. aureus N315 vs Mu50 (NC_002745.2 vs NC_002758.2)
+-- exact CAST mismatches that dnadiff (-C) does not report
+  A 2035024  CAST B 2112223  noC B 930169 C>T R=1 Q=0; noC B 2112223 C>T R=1 Q=0  [repeat; SA_RS10275]
+  A 2041497  CAST B 924065  noC B 924065 A>G R=1 Q=0  [repeat; SA_RS10320]
+  A 2041561  CAST B 924001  noC B 924001 C>T R=1 Q=0  [repeat; SA_RS10320]
+  A 2041731  CAST B 2118930  noC B 923831 G>A R=1 Q=0; noC B 2118930 G>A R=1 Q=0  [repeat; intergenic]
+  A 2041846  CAST B 923718  noC B 923718 C>T R=1 Q=0; noC B 2119040 C>T R=1 Q=0  [repeat; SA_RS10325]
+  A 2043664  CAST B 2121309  not in noC either  [not aligned; SA_RS10345]
+  A 2043681  CAST B 2121326  not in noC either  [not aligned; SA_RS10345]
+  A 2561050  CAST B 2632244  noC B 2632244 T>C R=0 Q=1  [repeat; SA_RS14965]
+  A 2561821  CAST B 2632247  noC B 2632247 C>T R=0 Q=1  [repeat; SA_RS14965]
+-- dnadiff substitutions at a shared site where CAST sees the same base: 6
+  dnadiff B position equals CAST B position: 0
+  B offset dnadiff minus CAST (offset: count): -1469131: 1, 1261385: 1, 1261403: 1, 1261405: 1, 1265952: 1, 1265954: 1
+  A runs (start-end: count, genes): 507197-507197: 1 (SA_RS02505), 2062750-2065036: 5 (SA_RS10455, SA_RS10460, SA_RS10465)
+-- dnadiff substitutions inside an R2 bracket in A but outside it in B: 8
+  A runs (start-end: count, genes): 507192-508500: 8 (SA_RS02505, SA_RS02510, SA_RS02515)
+-- resolved brackets where the R2 substitution count differs from dnadiff
+  A start-end | B start-end | gap A, gap B | R2 subs, events | dnadiff subs (-C) | noC subs in A range (R or Q > 0) | cause | genes
+  994355-994560 | 1070639-1070889 | 206, 251 | 4, 35 | 0 | 0 (0) | alignment | SA_RS04960
+  2011756-2012338 | 2088740-2089274 | 583, 535 | 67, 4 | 65 | 65 (0) | alignment | sep
+  2014496-2014934 | 2091432-2091870 | 439, 439 | 72, 19 | 47 | 47 (0) | not aligned | SA_RS10145
+  2018959-2019082 | 2095895-2096018 | 124, 124 | 14, 2 | 16 | 16 (0) | alignment | SA_RS10155
+  2033173-2033308 | 2110109-2110244 | 136, 136 | 6, 2 | 8 | 8 (0) | alignment | SA_RS10245
+  2041434-2041475 | 924087-924128 | 42, 42 | 2, 0 | 0 | 10 (10) | repeat | SA_RS10320
+  2041498-2041560 | 924002-924064 | 63, 63 | 2, 0 | 0 | 21 (21) | repeat | SA_RS10320
+  2041732-2041805 | 2118931-2118999 | 74, 69 | 6, 4 | 0 | 20 (20) | repeat | intergenic
+  2043430-2043616 | 2121072-2121261 | 187, 190 | 25, 10 | 2 | 2 (0) | not aligned | SA_RS10345
+  2082184-2082214 | 2158614-2158647 | 31, 34 | 1, 1 | 0 | 0 (0) | alignment | agrA
+-- SNP count of each disagreement, by kind and cause
+  R2 over                   alignment      7
+  R2 over                   not aligned    48
+  R2 over                   repeat         10
+  R2 under                  alignment      4
+  dnadiff extra at a site   other B copy   6
+  exact extra               not aligned    2
+  exact extra               repeat         7
+-- dnadiff substitutions outside the CAST compared space: 254; largest runs (start-end: count, genes):
+  2033329-2048439: 180 (SA_RS10245, SA_RS10250, SA_RS10255)
+  2007315-2011729: 68 (SA_RS10090, SA_RS10095, sak)
+  1921544-1923839: 5 (SA_RS09610, SA_RS09615, SA_RS09620)
+  552786-552786: 1 (SA_RS02795)
+

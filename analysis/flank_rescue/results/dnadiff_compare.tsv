@@ -1,0 +1,5 @@
+pair	a	b	R2_bracket_subs	R2_indel_events	R2_subs_over_dnadiff	R2_subs_under_dnadiff	brackets_equal_count	brackets_equal_indel_events	brackets_with_indels	brackets_with_subs	dd_bracket	dd_bracket_other_B_position	dd_end	dd_no_bracket	dd_site_CAST_match	dd_site_agree	dd_site_other_B_position	dd_unresolved_N	dd_unresolved_divergent	dd_unresolved_long	dd_unresolved_sv	dnadiff_indel_events	dnadiff_indel_events_in_brackets	dnadiff_subs	exact_d	exact_mismatch_not_in_dnadiff	exact_n
+M. tuberculosis H37Rv vs H37Ra	NC_000962.3	NC_009525.1	71	51	11	5	9	28	37	13	65	0	0	0	0	82	0	0	0	1	12	41	41	160	83	1	4304639
+M. tuberculosis H37Rv vs CDC1551	NC_000962.3	NC_002755.2	230	269	13	28	64	198	230	78	245	19	0	38	109	937	0	11	3	151	117	425	260	1630	940	3	4249077
+E. coli K-12 MG1655 vs W3110	NC_000913.3	NC_007779.1	0	6	0	0	0	4	5	0	0	0	0	0	0	7	0	0	0	0	0	4	4	7	7	0	4515768
+S. aureus N315 vs Mu50	NC_002745.2	NC_002758.2	674	123	65	4	77	41	51	87	613	8	0	37	6	287	0	0	81	60	76	109	98	1168	296	9	2688478

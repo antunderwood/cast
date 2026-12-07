@@ -66,7 +66,8 @@ def parse_snps(path):
     return subs, events
 
 
-def compare_pair(data, dnadiff, acc_a, acc_b):
+def classify_pair(data, dnadiff, acc_a, acc_b):
+    """Profiles, R2 brackets and the class of every dnadiff call for one pair."""
     ca = cast.read_fasta(os.path.join(data, acc_a, acc_a + ".fa"))
     cb = cast.read_fasta(os.path.join(data, acc_b, acc_b + ".fa"))
     assert len(ca) == 1 and len(cb) == 1, "one contig per genome"
@@ -81,39 +82,54 @@ def compare_pair(data, dnadiff, acc_a, acc_b):
 
     cls, per_br, per_br_ev = Counter(), Counter(), Counter()
     site_hit = set()
-    for pa, pb, _, _ in subs:
+    calls = []  # (class, posA, posB, baseA, baseB, bracket key or site index)
+    for pa, pb, x, y in subs:
         k = int(np.searchsorted(sA, pa))
         if k < len(sA) and sA[k] == pa:
             if sM[k] and sB[k] == pb:
-                cls["site_agree"] += 1
+                c = "site_agree"
                 site_hit.add(k)
             elif sM[k]:
-                cls["site_other_B_position"] += 1
+                c = "site_other_B_position"
             else:
-                cls["site_CAST_match"] += 1
+                c = "site_CAST_match"
+            cls[c] += 1
+            calls.append((c, pa, pb, x, y, k))
             continue
         if k == 0 or k == len(sA):
             cls["end"] += 1
+            calls.append(("end", pa, pb, x, y, None))
             continue
-        r = br.get((int(sA[k - 1]), int(sA[k])))
+        key = (int(sA[k - 1]), int(sA[k]))
+        r = br.get(key)
         if r is None:
-            cls["no_bracket"] += 1
+            c = "no_bracket"
         elif r[7] in RESOLVED:
             lo, hi = sorted((r[4], r[5]))
             if lo < pb < hi:
-                cls["bracket"] += 1
-                per_br[(r[1], r[2])] += 1
+                c = "bracket"
+                per_br[key] += 1
             else:
-                cls["bracket_other_B_position"] += 1
+                c = "bracket_other_B_position"
         else:
-            cls["unresolved_" + r[7]] += 1
+            c = "unresolved_" + r[7]
+        cls[c] += 1
+        calls.append((c, pa, pb, x, y, key))
     for kind, pa in events:
         k = int(np.searchsorted(sA, pa, side="right"))
         if 0 < k < len(sA):
             r = br.get((int(sA[k - 1]), int(sA[k])))
             if r is not None and r[7] in RESOLVED:
                 per_br_ev[(r[1], r[2])] += 1
+    return {"sA": sA, "sB": sB, "sM": sM, "recs": recs, "br": br, "subs": subs,
+            "events": events, "cls": cls, "per_br": per_br, "per_br_ev": per_br_ev,
+            "site_hit": site_hit, "calls": calls}
 
+
+def compare_pair(data, dnadiff, acc_a, acc_b):
+    cp = classify_pair(data, dnadiff, acc_a, acc_b)
+    sA, sM, recs, subs, events = cp["sA"], cp["sM"], cp["recs"], cp["subs"], cp["events"]
+    cls, per_br, per_br_ev, site_hit = cp["cls"], cp["per_br"], cp["per_br_ev"], cp["site_hit"]
     exact_only = int(sM.sum()) - len(site_hit)
     eq = over = under = n_br = 0
     ev_eq = ev_r2 = ev_dd = 0
@@ -164,20 +180,37 @@ def main():
             fh.write("\t".join(str(r[c]) for c in cols) + "\n")
     L = ["# Exact CAST and R2 against MUMmer dnadiff", "",
          "Written by `compare_dnadiff.py`. dnadiff substitutions are from the 1-to-1 "
-         "alignment in uniquely aligned sequence.", "",
-         "| Pair | dnadiff subs | at shared sites (exact agrees) | in R2 brackets "
-         "| R2 bracket count equal / brackets | R2 over, under | unresolved | "
-         "no bracket or end | exact calls not in dnadiff |",
-         "|---|---:|---|---:|---|---|---:|---:|---:|"]
+         "alignment in uniquely aligned sequence. Counts in brackets are by count, not "
+         "by position, because R2 has no traceback.", "",
+         "## Where each dnadiff substitution falls", "",
+         "| Pair | dnadiff subs | same locus as CAST (site or R2 bracket) | dnadiff pairs "
+         "another B position | outside CAST compared space |",
+         "|---|---:|---:|---:|---:|"]
     for r in rows:
-        unres = sum(r[k] for k in r if k.startswith("dd_unresolved_"))
-        site = r["dd_site_agree"] + r["dd_site_CAST_match"] + r["dd_site_other_B_position"]
-        L.append(f"| {r['pair']} | {r['dnadiff_subs']:,} | {site:,} ({r['dd_site_agree']:,}) "
-                 f"| {r['dd_bracket']:,} | {r['brackets_equal_count']:,} / "
-                 f"{r['brackets_with_subs']:,} | {r['R2_subs_over_dnadiff']:,}, "
-                 f"{r['R2_subs_under_dnadiff']:,} | {unres:,} | "
-                 f"{r['dd_no_bracket'] + r['dd_end']:,} | "
-                 f"{r['exact_mismatch_not_in_dnadiff']:,} |")
+        same = r["dd_site_agree"] + r["dd_bracket"]
+        other = r["dd_site_CAST_match"] + r["dd_site_other_B_position"] + \
+            r["dd_bracket_other_B_position"]
+        outside = sum(r[k] for k in r if k.startswith("dd_unresolved_")) + \
+            r["dd_no_bracket"] + r["dd_end"]
+        L.append(f"| {r['pair']} | {r['dnadiff_subs']:,} | {same:,} | {other:,} | "
+                 f"{outside:,} |")
+    L += ["", "## Agreement at the same locus", "",
+          "Found: dnadiff substitutions at the same locus that the method also counts. "
+          "Extra: method calls that dnadiff does not report at that locus.", "",
+          "| Pair | same-locus dnadiff subs | exact found | R2 found | exact extra "
+          "(of exact d) | R2 extra (of R2 d) | R2 brackets with equal count |",
+          "|---|---:|---|---|---|---|---|"]
+    for r in rows:
+        same = r["dd_site_agree"] + r["dd_bracket"]
+        ef = r["dd_site_agree"]
+        rf = ef + r["dd_bracket"] - r["R2_subs_under_dnadiff"]
+        r2d = r["exact_d"] + r["R2_bracket_subs"]
+        ex = r["exact_mismatch_not_in_dnadiff"]
+        L.append(f"| {r['pair']} | {same:,} | {ef:,} ({100 * ef / same:.1f}%) | "
+                 f"{rf:,} ({100 * rf / same:.1f}%) | {ex:,} ({r['exact_d']:,}) | "
+                 f"{ex + r['R2_subs_over_dnadiff']:,} ({r2d:,}) | "
+                 f"{r['brackets_equal_count']:,} of {r['brackets_with_subs']:,} |")
+    L += ["", "Causes of each disagreement: `results/diagnose_dnadiff.txt`.", ""]
     with open(f"{out}/dnadiff_compare.md", "w") as fh:
         fh.write("\n".join(L) + "\n")
 
