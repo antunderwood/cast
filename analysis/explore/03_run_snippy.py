@@ -28,6 +28,9 @@ SEED = 20261204
 ENA = "https://www.ebi.ac.uk/ena/portal/api/filereport?accession={}&result=read_run&fields=fastq_ftp,fastq_md5,base_count"
 TIMME = {
     "sim_bareilly": "Salmonella_enterica_1203NYJAP-1.simulated.tsv",
+    # Review follow-up (2026-12-06): simulated isolates mapped to T0, T2 and T3, to test
+    # against known truth whether extra differences on distant references are false.
+    "sim_bareilly_swap": "Salmonella_enterica_1203NYJAP-1.simulated.tsv",
     "listeria_1408MLGX6": "Listeria_monocytogenes_1408MLGX6-3WGS.tsv",
     "bareilly_1203NYJAP": "Salmonella_enterica_1203NYJAP-1.tsv",
     "campylobacter_0810PADBR": "Campylobacter_jejuni_0810PADBR-1.tsv",
@@ -56,12 +59,14 @@ def isolates(set_name: str) -> list[tuple[str, str]]:
 
 
 def references(set_name: str, workdir: Path) -> dict[str, Path]:
-    ref_set = "bareilly_1203NYJAP" if set_name == "sim_bareilly" else set_name
+    ref_set = "bareilly_1203NYJAP" if set_name.startswith("sim_bareilly") else set_name
     rows = [r for r in csv.DictReader(open(workdir / "refs/references.tsv"), delimiter="\t") if r["set"] == ref_set]
     g = workdir / "refs/genomes"
     out = {r["tier"]: g / f"{r['accession']}.fna" for r in rows if r["accession"] != "NONE"}
     if set_name == "sim_bareilly":
         return {"T0_own": out["T0_own"]}
+    if set_name == "sim_bareilly_swap":
+        return {k: out[k] for k in ("T0_own", "T2_mid", "T3_far")}
     rot = workdir / "refs" / f"{ref_set}.R0rot.fna"
     if not rot.exists():
         make_rotated(out["T0_own"], rot)
@@ -130,14 +135,19 @@ def main(set_name: str, workdir: Path) -> None:
     iso = isolates(set_name)
     runs = workdir / "runs" / set_name
     reads = workdir / "reads" / set_name
-    keep_full = set_name != "enteritidis_sent14b"
+    keep_full = set_name not in ("enteritidis_sent14b", "sim_bareilly_swap")
     (runs).mkdir(parents=True, exist_ok=True)
     json.dump({"isolates": iso, "references": {k: str(v) for k, v in refs.items()}},
               open(runs / "manifest.json", "w"), indent=1)
 
     prefetched: dict[str, list[Path]] = {}
 
+    def done(run: str) -> bool:
+        return all((runs / k / run / "snps.aligned.fa").exists() for k in refs)
+
     def prefetch(i: int) -> None:
+        while i < len(iso) and done(iso[i][1]):  # do not fetch reads of finished isolates
+            i += 1
         if i < len(iso):
             try:
                 prefetched[iso[i][1]] = fetch(iso[i][1], reads / iso[i][1])

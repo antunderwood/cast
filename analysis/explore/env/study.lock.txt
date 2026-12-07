@@ -146,11 +146,13 @@ https://conda.anaconda.org/conda-forge/linux-64/libtiff-4.6.0-h29866fb_1.conda#4
 https://conda.anaconda.org/conda-forge/linux-64/lcms2-2.15-h7f713cb_2.conda#9ab79924a3760f85a799f21bc99bd655
 https://conda.anaconda.org/conda-forge/linux-64/libcups-2.3.3-h4637d8d_4.conda#d4529f4dff3057982a7617c7ac58fde3
 https://conda.anaconda.org/conda-forge/linux-64/libdb-6.2.32-h9c3ff4c_0.tar.bz2#3f3258d8f841fbac63b36b75bdac1afd
+https://conda.anaconda.org/conda-forge/linux-64/liblapack-3.11.0-12_h47877c9_openblas.conda#fdb860223496082e2b4922f00fd9233f
 https://conda.anaconda.org/conda-forge/linux-64/libxml2-2.9.14-h22db469_4.tar.bz2#aced7c1f4b4dbfea08e033c6ae97c53e
 https://conda.anaconda.org/conda-forge/linux-64/mafft-7.526-h4bc722e_0.conda#cf3b2acf649bc31e576ed43a2fa4aaa3
 https://conda.anaconda.org/bioconda/linux-64/mash-2.3-hc74b729_7.tar.bz2#a9835afb3ec4d951d6fee1095b28dd60
 https://conda.anaconda.org/bioconda/linux-64/minimap2-2.28-he4a0461_3.tar.bz2#0e2b1e20347eddfa294608536ded59cf
 https://conda.anaconda.org/bioconda/linux-64/muscle-5.3-h9948957_3.tar.bz2#a467dd774f2bf0e239c3da30ccca7240
+https://conda.anaconda.org/conda-forge/linux-64/numpy-2.5.5-py312he827f4e_1.conda#733b1d171d76049f1074aa718d4f56bf
 https://conda.anaconda.org/conda-forge/linux-64/xorg-inputproto-2.3.2-h7cc23a3_1004.conda#1f90cb44c519ab286cc493214fb8d027
 https://conda.anaconda.org/conda-forge/linux-64/xorg-fixesproto-5.0-hb9d3cd8_1003.conda#19fe37721037acc0a1ed76b8cf937359
 https://conda.anaconda.org/conda-forge/linux-64/xorg-libxfixes-5.0.3-h7f98852_1004.tar.bz2#e9a21aa4d5e3e5f1aed71e8cefd46b6a
