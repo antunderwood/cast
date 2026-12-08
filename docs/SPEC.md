@@ -188,8 +188,14 @@ of contig order and orientation (record 0008).
 Both filtered and unfiltered values SHOULD be available to the caller. The filtered
 value is the default for clustering.
 
-Known behaviour: on simulated 15 kb imports this reduced mean error from 103 SNPs to
-1.0 and did not alter clonal pairs. It is expected to perform poorly on short, mosaic
+Known behaviour: on 2 simulated 15 kb imports (`poc/sim.py`), the F1 filter reduced
+the mean error of `d` on the 77 recombinant pairs from 103.1 SNPs to 0.065, and did
+not change `d` on the 703 clonal pairs (`scripts/run_parity.sh`, issue 42). The
+simulator places clonal SNPs uniformly. For a typical outbreak pair (`n` about 1.2
+million, `d` under 30), `T` is 3, so any 3 clonal SNPs within `w` shared sites of
+each other are masked. Real clusters of clonal SNPs (selection on one gene, mutator
+lineages, clustered assembly errors) can therefore be removed, and a removed clonal
+SNP can cause a false link. It is expected to perform poorly on short, mosaic
 imports from near relatives, as in *Streptococcus pneumoniae* and *Helicobacter
 pylori*. `lambda` comes from the unfiltered `d`, so a large import raises `T` and can
 let a second, weaker import through (review 2026-12-04, section 2.2; F2 in

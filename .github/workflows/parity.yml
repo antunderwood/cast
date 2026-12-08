@@ -14,7 +14,11 @@ name: parity
 # or more than 1 below it (issue 32; the truth comes from the simulator, not
 # from the profile or distance code). It does not verify all of the biology: the simulated set has
 # no N, IUPAC or diverged repeats, and the other accuracy tables are a report.
-# If you add an input of tests/parity_poc.rs, add its path below.
+# The same run checks the recombination filter (issue 42, tests/parity_recomb.rs):
+# Rust filtered values equal the Python F1 filter (analysis/flank_rescue/rescue.py)
+# on every lab A pair, and on the recombinant pairs filtered d is close to the
+# simulated truth. If you add an input of tests/parity_poc.rs or
+# tests/parity_recomb.rs, add its path below.
 on:
   push:
     branches: [main]
@@ -22,6 +26,9 @@ on:
       - "src/**"
       - "tests/expected/**"
       - "tests/parity_poc.rs"
+      - "tests/parity_recomb.rs"
+      - "scripts/recomb_reference.py"
+      - "analysis/flank_rescue/rescue.py"
       - "poc/**"
       - "scripts/run_parity.sh"
       - "Cargo.toml"
@@ -32,6 +39,9 @@ on:
       - "src/**"
       - "tests/expected/**"
       - "tests/parity_poc.rs"
+      - "tests/parity_recomb.rs"
+      - "scripts/recomb_reference.py"
+      - "analysis/flank_rescue/rescue.py"
       - "poc/**"
       - "scripts/run_parity.sh"
       - "Cargo.toml"

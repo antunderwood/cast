@@ -5,12 +5,18 @@
 #
 # Writes the 70 simulated assemblies with poc/sim.py (seed 20261204) into SIM_DIR,
 # unless SIM_DIR already holds a complete set, then runs the ignored tests in
-# tests/parity_poc.rs in release mode. With no SIM_DIR, a temporary folder is used
+# tests/parity_poc.rs and tests/parity_recomb.rs in release mode. With no SIM_DIR, a temporary folder is used
 # and removed at the end. Expected values are in tests/expected/m1/ (ticket 1).
 # The accuracy tables are a report, except three bounds on the clonal pairs that
 # fail the run (issue 32): no d above the true distance, no d more than 1 below
 # it, and a total undercount of at most 39. Needs python3 with numpy (for poc/sim.py) and cargo. Prints its run
 # time at the end.
+#
+# Then the recombination filter (issue 42): `cast profile` writes the 60 lab A
+# profiles into SIM_DIR/castp, scripts/recomb_reference.py runs the Python F1
+# filter on every pair into SIM_DIR/recomb_reference.tsv, and tests/parity_recomb.rs
+# checks the Rust values against it (tolerance 0) and gates the filter on the
+# simulation truth. Expected values are in tests/expected/m2/.
 set -euo pipefail
 
 root="$(cd "$(dirname "$0")/.." && pwd)"
@@ -57,4 +63,15 @@ PY
 
 cd "$root"
 CAST_SIM_DIR="$sim" cargo test --locked --release --test parity_poc -- --ignored --nocapture --test-threads 1
+
+# Profiles are written again on every run, so none is left from another build.
+cargo build --locked --release --bin cast
+rm -rf "$sim/castp"
+mkdir "$sim/castp"
+for fa in "$sim"/*@labA.fa; do
+    name="$(basename "$fa" .fa)"
+    target/release/cast profile "$fa" --output "$sim/castp/$name.castp" >/dev/null
+done
+python3 scripts/recomb_reference.py "$sim/castp" "$sim/recomb_reference.tsv"
+CAST_SIM_DIR="$sim" cargo test --locked --release --test parity_recomb -- --ignored --nocapture --test-threads 1
 echo "run_parity.sh: ${SECONDS} s" >&2
