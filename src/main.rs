@@ -57,6 +57,34 @@ enum Command {
         #[arg(long)]
         alpha: Option<f64>,
     },
+    /// Make a site-keyed sketch (SPEC 5) from one profile file.
+    ///
+    /// The sketch keeps the profile's sites whose identifier hash is in the lowest
+    /// 1/1000 of the hash range, with their alleles. It shortlists candidate
+    /// relatives; it is not a distance. Prints the source profile hash and the
+    /// number of entries.
+    Sketch {
+        /// Profile file (from `cast profile`).
+        profile: PathBuf,
+        /// Output sketch file (for example isolate.casts).
+        #[arg(short, long)]
+        output: PathBuf,
+    },
+    /// Compare every pair of the given sketches, as TSV on stdout.
+    ///
+    /// shared = sites in both sketches; mismatches = shared sites with different
+    /// alleles; site_jaccard = shared / sites in either sketch (NA when both are
+    /// empty); mismatch_rate = mismatches / shared (NA when shared = 0);
+    /// est_substitutions = mismatches * scale (NA when shared = 0). One mismatch stands for about 1,000
+    /// SNPs, so this is a shortlist step, not an outbreak distance: confirm with
+    /// `cast dist` on the full profiles. The recombination filter does not act on
+    /// sketches, so a close relative with a large import (about 1,000 SNPs or
+    /// more) can get 3 or more mismatches. Within one species only.
+    SketchDist {
+        /// Two or more sketch files.
+        #[arg(required = true, num_args = 2..)]
+        sketches: Vec<PathBuf>,
+    },
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
@@ -172,6 +200,62 @@ fn run() -> Result<()> {
                         c.d,
                         c.n,
                         filter.join("\t")
+                    )?;
+                }
+            }
+        }
+        Command::Sketch { profile, output } => {
+            if output == profile
+                || output
+                    .canonicalize()
+                    .ok()
+                    .is_some_and(|o| profile.canonicalize().ok() == Some(o))
+            {
+                anyhow::bail!("the output {} is the input profile", output.display());
+            }
+            let p = cast::read_profile(&profile)?;
+            let sketch = cast::Sketch::from_profile(&p);
+            cast::write_sketch(&output, &sketch)?;
+            writeln!(out, "profile_hash\t{}", sketch.profile_hash())?;
+            writeln!(out, "entries\t{}", sketch.entries().len())?;
+        }
+        Command::SketchDist { sketches } => {
+            let loaded = sketches
+                .iter()
+                .map(|p| cast::read_sketch(p).map(|s| (p, s)))
+                .collect::<Result<Vec<_>, _>>()?;
+            // Refuse before writing anything if any pair cannot be compared (SPEC 1).
+            let (first_path, first) = &loaded[0];
+            for (path, s) in &loaded[1..] {
+                cast::compare_sketches(first, s).with_context(|| {
+                    format!("comparing {} with {}", first_path.display(), path.display())
+                })?;
+            }
+            writeln!(
+                out,
+                "spec_version\ta_hash\tb_hash\tscale\ta_entries\tb_entries\t\
+                 shared\tmismatches\tsite_jaccard\tmismatch_rate\test_substitutions"
+            )?;
+            let six = |x: Option<f64>| x.map_or_else(|| "NA".to_string(), |v| format!("{v:.6}"));
+            for i in 0..loaded.len() {
+                for j in i + 1..loaded.len() {
+                    let (a, b) = (&loaded[i].1, &loaded[j].1);
+                    let c = cast::compare_sketches(a, b).expect("checked above");
+                    writeln!(
+                        out,
+                        "{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}",
+                        a.spec_version(),
+                        a.profile_hash(),
+                        b.profile_hash(),
+                        c.scale,
+                        c.a_entries,
+                        c.b_entries,
+                        c.shared,
+                        c.mismatches,
+                        six(c.site_jaccard()),
+                        six(c.mismatch_rate()),
+                        c.est_substitutions()
+                            .map_or_else(|| "NA".to_string(), |x| x.to_string())
                     )?;
                 }
             }
