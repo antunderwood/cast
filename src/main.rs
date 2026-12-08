@@ -38,11 +38,31 @@ enum Command {
     /// d_filtered and n_filtered = d and n after the recombination filter (SPEC 4):
     /// masked_sites were removed from n, masked_differences from d. w and alpha are
     /// the filter's window size and family-wise error rate (defaults 1000 and 0.001).
+    /// With --recomb-filter off, these 6 columns read NA. Values of w and alpha
+    /// other than the defaults are for study; names and clusters (milestones 3 to
+    /// 5) are to use the defaults.
     Dist {
         /// Two or more profile files.
         #[arg(required = true, num_args = 2..)]
         profiles: Vec<PathBuf>,
+        /// Recombination filter (SPEC 4). With off, the 6 filter columns read NA.
+        #[arg(long, value_enum, default_value_t = OnOff::On)]
+        recomb_filter: OnOff,
+        /// Filter window, in shared sites (1 to 4294967295) [default: 1000].
+        /// Refused with --recomb-filter off.
+        #[arg(long)]
+        window: Option<u64>,
+        /// Filter family-wise error rate (1e-6 or more, less than 1)
+        /// [default: 0.001]. Refused with --recomb-filter off.
+        #[arg(long)]
+        alpha: Option<f64>,
     },
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
+enum OnOff {
+    On,
+    Off,
 }
 
 fn main() -> Result<()> {
@@ -89,7 +109,19 @@ fn run() -> Result<()> {
             )?;
             writeln!(out, "sites\t{}", counts.sites)?;
         }
-        Command::Dist { profiles } => {
+        Command::Dist {
+            profiles,
+            recomb_filter,
+            window,
+            alpha,
+        } => {
+            if recomb_filter == OnOff::Off && (window.is_some() || alpha.is_some()) {
+                anyhow::bail!("--window and --alpha have no effect with --recomb-filter off");
+            }
+            let params = cast::FilterParams::new(
+                window.unwrap_or(cast::DEFAULT_WINDOW),
+                alpha.unwrap_or(cast::DEFAULT_ALPHA),
+            )?;
             let loaded = profiles
                 .iter()
                 .map(|p| cast::read_profile(p).map(|x| (p, x.hash(), x)))
@@ -106,30 +138,40 @@ fn run() -> Result<()> {
                 "spec_version\ta_hash\tb_hash\td\tn\td_per_mb_shared\t\
                  d_filtered\tn_filtered\tmasked_sites\tmasked_differences\tw\talpha"
             )?;
-            let params = cast::FilterParams::default();
             for i in 0..loaded.len() {
                 for j in i + 1..loaded.len() {
                     let (_, ha, a) = &loaded[i];
                     let (_, hb, b) = &loaded[j];
-                    let r = cast::filtered_distance(a, b, &params).expect("checked above");
-                    let (c, f) = (r.unfiltered, r.filtered);
+                    let (c, filter) = match recomb_filter {
+                        OnOff::On => {
+                            let r = cast::filtered_distance(a, b, &params).expect("checked above");
+                            // `{}` on f64 prints the shortest text that reads back to
+                            // the same value, the same on every platform (0.001 for 1e-3).
+                            let f = [
+                                r.filtered.d.to_string(),
+                                r.filtered.n.to_string(),
+                                r.masked_sites.to_string(),
+                                r.masked_differences.to_string(),
+                                r.params.window().to_string(),
+                                r.params.alpha().to_string(),
+                            ];
+                            (r.unfiltered, f)
+                        }
+                        OnOff::Off => (
+                            cast::distance(a, b).expect("checked above"),
+                            std::array::from_fn(|_| "NA".to_string()),
+                        ),
+                    };
                     let per_mb = c
                         .d_per_mb_shared()
                         .map_or_else(|| "NA".to_string(), |x| format!("{x:.3}"));
-                    // `{}` on f64 prints the shortest text that reads back to the
-                    // same value, the same on every platform (0.001 for 1e-3).
                     writeln!(
                         out,
-                        "{}\t{ha}\t{hb}\t{}\t{}\t{per_mb}\t{}\t{}\t{}\t{}\t{}\t{}",
+                        "{}\t{ha}\t{hb}\t{}\t{}\t{per_mb}\t{}",
                         a.spec_version(),
                         c.d,
                         c.n,
-                        f.d,
-                        f.n,
-                        r.masked_sites,
-                        r.masked_differences,
-                        r.params.window(),
-                        r.params.alpha()
+                        filter.join("\t")
                     )?;
                 }
             }

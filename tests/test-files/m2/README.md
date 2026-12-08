@@ -173,8 +173,8 @@ one contig. They are shared sites 1,970, 1,980 and 1,990.
 
 ### (e) d3_b.fa with w = 100 and alpha = 0.1: T on its floor of 3
 
-`cast dist` has no option for w or alpha yet (spec issue 39, open question 2), so
-the test calls the library. The pair is A with d3_b.fa: d = 3, n = 4,880.
+The test calls the library (it was written before `cast dist` had `--window` and
+`--alpha`, issue 43). The pair is A with d3_b.fa: d = 3, n = 4,880.
 
 - lambda = 3 / 4,880 x 100 = 0.0615, m = floor(4,880 / 100) = 48, alpha / m =
   2.08e-3. P(X >= 1) = 6.0e-2 and P(X >= 2) = 1.8e-3. The Poisson rule gives 2;
@@ -187,3 +187,20 @@ the test calls the library. The pair is A with d3_b.fa: d = 3, n = 4,880.
 
 d = 3, n = 4,880, d_filtered = 0, n_filtered = 4,701, masked_sites = 179,
 masked_differences = 3.
+
+### (f) import_a.fa and import_b.fa with w = 500 (issue 43)
+
+`cast dist --window 500` on the import pair. d = 22, n = 4,310, as in the first case.
+
+- lambda = 22 / 4,310 x 500 = 2.552, m = floor(4,310 / 500) = 8, alpha / m =
+  1.25e-4. P(X >= 10) = 3.3e-4 and P(X >= 11) = 7.4e-5, so T = 11
+  (`python3 tests/test-files/m2/check_with_rescue.py --tail 22 4310 500 0.001`).
+- The import spans shared sites s0 = 1,440 to s19 = 1,630, less than 500 sites,
+  so the backward window from import SNP j holds j + 1 import SNPs and hits for
+  j >= 10. The forward window from j holds 20 - j and hits for j <= 9.
+- The mask is [s10 - 499, s9 + 499] = [1,041, 2,029]: 989 sites, with all 20
+  import SNPs. The background SNPs at 270 and 2,840 lie outside it.
+
+So d_filtered = 2, n_filtered = 4,310 - 989 = 3,321, masked_sites = 989,
+masked_differences = 20. `check_with_rescue.py A.castp B.castp 500 0.001` gives
+the same values.
