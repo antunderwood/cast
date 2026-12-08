@@ -230,3 +230,97 @@ fn threshold_stops_when_every_site_differs() {
     let p = cast::FilterParams::default();
     assert_eq!(cast::threshold(3, 3, &p), 1001);
 }
+
+/// Fields of the one row of `cast dist A B` with extra options, as in `filter_fields`.
+fn filter_fields_with(a: &Path, b: &Path, options: &[&str]) -> Vec<String> {
+    let mut args = vec!["dist", a.to_str().unwrap(), b.to_str().unwrap()];
+    args.extend(options);
+    let stdout = cast(&args);
+    let lines: Vec<&str> = stdout.lines().collect();
+    assert_eq!(lines.len(), 2, "{stdout}");
+    assert_eq!(lines[0], HEADER);
+    let f: Vec<&str> = lines[1].split('\t').collect();
+    assert_eq!(f.len(), 12, "{}", lines[1]);
+    f[3..5]
+        .iter()
+        .chain(&f[6..])
+        .map(|s| s.to_string())
+        .collect()
+}
+
+/// Issue 43 (Ant, 2026-12-08): with the filter off, `d` and `n` do not change and
+/// the 6 filter columns read NA, so the layout stays 12 columns.
+#[test]
+fn filter_off_writes_na_in_the_filter_columns() {
+    let a = profile("off", "import_a");
+    let b = profile("off", "import_b");
+    assert_eq!(
+        filter_fields_with(&a, &b, &["--recomb-filter", "off"]),
+        ["22", "4310", "NA", "NA", "NA", "NA", "NA", "NA"]
+    );
+    assert_eq!(
+        filter_fields_with(&a, &b, &["--recomb-filter", "on"]),
+        filter_fields(&a, &b)
+    );
+}
+
+/// Issue 43: `--window 500` on the import pair. README.md (this pair):
+/// lambda = 22 / 4,310 x 500 = 2.55, m = floor(4,310 / 500) = 8, so the limit is
+/// 1e-3 / 8 = 1.25e-4 and T = 11. Backward windows hit from import SNP 10 and
+/// forward windows up to import SNP 9, so the mask is [s10 - 499, s9 + 499]:
+/// 10 (21 - 2T) + 999 = 989 sites, with all 20 import SNPs and no background SNP.
+/// `check_with_rescue.py A.castp B.castp 500 0.001` gives the same values.
+#[test]
+fn window_option_changes_t_and_the_mask() {
+    let a = profile("window", "import_a");
+    let b = profile("window", "import_b");
+    assert_eq!(
+        filter_fields_with(&a, &b, &["--window", "500"]),
+        ["22", "4310", "2", "3321", "989", "20", "500", "0.001"]
+    );
+    let p = cast::FilterParams::new(500, 1e-3).unwrap();
+    assert_eq!(cast::threshold(22, 4310, &p), 11);
+}
+
+/// Issue 43: `--alpha 0.01` and `--window 250` print as given. With w = 250,
+/// alpha = 0.01: lambda = 1.28, m = 17, the limit is 5.9e-4, and P(X >= 7) = 3.6e-4,
+/// so T = 7 (`check_with_rescue.py --tail 22 4310 250 0.01`).
+#[test]
+fn alpha_option_is_printed_as_given() {
+    let a = profile("alpha", "import_a");
+    let b = profile("alpha", "import_b");
+    let f = filter_fields_with(&a, &b, &["--window", "250", "--alpha", "0.01"]);
+    assert_eq!(&f[6..], ["250", "0.01"]);
+    let p = cast::FilterParams::new(250, 0.01).unwrap();
+    assert_eq!(cast::threshold(22, 4310, &p), 7);
+}
+
+/// Out-of-range values are refused before anything is printed.
+#[test]
+fn bad_filter_options_are_refused() {
+    let a = profile("bad", "import_a");
+    let b = profile("bad", "import_b");
+    for opts in [
+        &["--window", "0"][..],
+        &["--alpha", "0"],
+        &["--alpha", "1"],
+        &["--alpha", "1e-7"],
+        &["--recomb-filter", "maybe"],
+        &["--alpha", "NaN"],
+        &["--window", "4294967296"],
+        &["--recomb-filter", "off", "--window", "500"],
+        &["--recomb-filter", "off", "--alpha", "0.01"],
+    ] {
+        let mut args = vec!["dist", a.to_str().unwrap(), b.to_str().unwrap()];
+        args.extend(opts);
+        let out = Command::new(env!("CARGO_BIN_EXE_cast"))
+            .args(&args)
+            .output()
+            .unwrap();
+        assert!(!out.status.success(), "{opts:?} was accepted");
+        assert!(
+            out.stdout.is_empty(),
+            "{opts:?}: printed before the refusal"
+        );
+    }
+}

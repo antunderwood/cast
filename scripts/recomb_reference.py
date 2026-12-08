@@ -1,11 +1,12 @@
 """Second implementation of the recombination filter on the simulated set (issue 42).
 
-    python3 scripts/recomb_reference.py CASTP_DIR OUT.tsv
+    python3 scripts/recomb_reference.py CASTP_DIR OUT.tsv [W ALPHA]
 
 Reads every `*@labA.castp` profile in CASTP_DIR (written by `cast profile`; record
 0010 layout), and for every pair (a, b) with a before b in name order runs
-`recomb_filter_free` from analysis/flank_rescue/rescue.py (F1, w = 1000,
-alpha = 1e-3) on the shared sites, with their contig and offset in each isolate.
+`recomb_filter_free` from analysis/flank_rescue/rescue.py (F1, w = 1000 and
+alpha = 1e-3 unless W and ALPHA are given; scripts/sensitivity_recomb.sh gives
+them, issue 43) on the shared sites, with their contig and offset in each isolate.
 That code was written before milestone 2 and shares no code with src/recomb.rs.
 
 Writes a TSV with the columns a, b, d, n, d_filtered, n_filtered, masked_sites,
@@ -79,11 +80,12 @@ def pair(a, b):
         (a["allele"][sa] != b["allele"][sb]).astype(np.int64),
     ])
     d, n = int(rows[:, 4].sum()), len(rows)
-    fd, fn, masked = rescue.recomb_filter_free(rows)
+    fd, fn, masked = rescue.recomb_filter_free(rows, WINDOW_ALPHA[0], WINDOW_ALPHA[1])
     return [d, n, fd, fn, n - fn, masked]
 
 
 PROFILES = {}
+WINDOW_ALPHA = [1000, 1e-3]
 
 
 def job(names):
@@ -112,6 +114,8 @@ def main(castp_dir, out):
 
 
 if __name__ == "__main__":
-    if len(sys.argv) != 3:
+    if len(sys.argv) not in (3, 5):
         sys.exit(__doc__)
+    if len(sys.argv) == 5:
+        WINDOW_ALPHA[:] = [int(sys.argv[3]), float(sys.argv[4])]
     main(*sys.argv[1:3])
