@@ -17,8 +17,12 @@ name: parity
 # The same run checks the recombination filter (issue 42, tests/parity_recomb.rs):
 # Rust filtered values equal the Python F1 filter (analysis/flank_rescue/rescue.py)
 # on every lab A pair, and on the recombinant pairs filtered d is close to the
-# simulated truth. If you add an input of tests/parity_poc.rs or
-# tests/parity_recomb.rs, add its path below.
+# simulated truth. It also checks the site-keyed sketch (issue 51,
+# tests/parity_sketch.rs): Rust sketch files and `cast sketch-dist` output equal
+# the Python second implementation (scripts/sketch_reference.py) for the 60 lab A
+# isolates and 1,770 pairs, and recall, mismatches of distant pairs, the kept
+# count over the union of sites and file sizes pass their gates. If you add an input of tests/parity_poc.rs, tests/parity_recomb.rs or
+# tests/parity_sketch.rs, add its path below.
 on:
   push:
     branches: [main]
@@ -27,7 +31,9 @@ on:
       - "tests/expected/**"
       - "tests/parity_poc.rs"
       - "tests/parity_recomb.rs"
+      - "tests/parity_sketch.rs"
       - "scripts/recomb_reference.py"
+      - "scripts/sketch_reference.py"
       - "analysis/flank_rescue/rescue.py"
       - "poc/**"
       - "scripts/run_parity.sh"
@@ -40,7 +46,9 @@ on:
       - "tests/expected/**"
       - "tests/parity_poc.rs"
       - "tests/parity_recomb.rs"
+      - "tests/parity_sketch.rs"
       - "scripts/recomb_reference.py"
+      - "scripts/sketch_reference.py"
       - "analysis/flank_rescue/rescue.py"
       - "poc/**"
       - "scripts/run_parity.sh"
@@ -66,7 +74,10 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.13"
-      - name: numpy for poc/sim.py
+      - name: numpy for poc/sim.py and the Python references
+        # Also used by scripts/recomb_reference.py (with
+        # analysis/flank_rescue/rescue.py) and by scripts/sketch_reference.py,
+        # which takes `mix64` from poc/cast.py.
         # The same pin as the ci workflow. tests/parity_poc.rs checks the SHA-256
         # of every simulated assembly first, so a numpy difference fails as
         # "input differs", not as a CAST difference.
