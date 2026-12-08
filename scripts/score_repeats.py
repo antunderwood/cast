@@ -111,7 +111,7 @@ def main(sim, out, version):
     truth = json.loads((sim / "truth.json").read_text())
     cast_rows = []
     for line in (out / "cast_pairs.tsv").read_text().splitlines():
-        v, _ha, _hb, d, n, _ = line.split("\t")
+        v, _ha, _hb, d, n, _ = line.split("\t")[:6]
         check(v == version, f"cast dist spec version {v}")
         cast_rows.append((int(d), int(n)))
     check(len(cast_rows) == len(truth["pairs"]), "one cast dist row per pair, in truth.json order")

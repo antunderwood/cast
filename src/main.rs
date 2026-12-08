@@ -35,6 +35,9 @@ enum Command {
     ///
     /// d = shared sites with different alleles; n = shared sites;
     /// d_per_mb_shared = d / n * 1,000,000, SNPs per million shared sites (NA when n = 0).
+    /// d_filtered and n_filtered = d and n after the recombination filter (SPEC 4):
+    /// masked_sites were removed from n, masked_differences from d. w and alpha are
+    /// the filter's window size and family-wise error rate (defaults 1000 and 0.001).
     Dist {
         /// Two or more profile files.
         #[arg(required = true, num_args = 2..)]
@@ -98,21 +101,35 @@ fn run() -> Result<()> {
                     format!("comparing {} with {}", first_path.display(), path.display())
                 })?;
             }
-            writeln!(out, "spec_version\ta_hash\tb_hash\td\tn\td_per_mb_shared")?;
+            writeln!(
+                out,
+                "spec_version\ta_hash\tb_hash\td\tn\td_per_mb_shared\t\
+                 d_filtered\tn_filtered\tmasked_sites\tmasked_differences\tw\talpha"
+            )?;
+            let params = cast::FilterParams::default();
             for i in 0..loaded.len() {
                 for j in i + 1..loaded.len() {
                     let (_, ha, a) = &loaded[i];
                     let (_, hb, b) = &loaded[j];
-                    let c = cast::distance(a, b).expect("checked above");
+                    let r = cast::filtered_distance(a, b, &params).expect("checked above");
+                    let (c, f) = (r.unfiltered, r.filtered);
                     let per_mb = c
                         .d_per_mb_shared()
                         .map_or_else(|| "NA".to_string(), |x| format!("{x:.3}"));
+                    // `{}` on f64 prints the shortest text that reads back to the
+                    // same value, the same on every platform (0.001 for 1e-3).
                     writeln!(
                         out,
-                        "{}\t{ha}\t{hb}\t{}\t{}\t{per_mb}",
+                        "{}\t{ha}\t{hb}\t{}\t{}\t{per_mb}\t{}\t{}\t{}\t{}\t{}\t{}",
                         a.spec_version(),
                         c.d,
-                        c.n
+                        c.n,
+                        f.d,
+                        f.n,
+                        r.masked_sites,
+                        r.masked_differences,
+                        r.params.window(),
+                        r.params.alpha()
                     )?;
                 }
             }

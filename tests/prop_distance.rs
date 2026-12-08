@@ -259,7 +259,8 @@ fn dist_rows(paths: &[&PathBuf]) -> BTreeMap<(String, String), Row> {
     let mut lines = stdout.lines();
     assert_eq!(
         lines.next().unwrap(),
-        "spec_version\ta_hash\tb_hash\td\tn\td_per_mb_shared"
+        "spec_version\ta_hash\tb_hash\td\tn\td_per_mb_shared\t\
+         d_filtered\tn_filtered\tmasked_sites\tmasked_differences\tw\talpha"
     );
     let stem = |p: &PathBuf| p.file_stem().unwrap().to_str().unwrap().to_string();
     let mut rows = BTreeMap::new();
@@ -268,7 +269,7 @@ fn dist_rows(paths: &[&PathBuf]) -> BTreeMap<(String, String), Row> {
     for l in lines {
         let f: Vec<&str> = l.split('\t').collect();
         // Rule 11: every row carries n next to d, and the spec version.
-        assert_eq!(f.len(), 6, "{l}");
+        assert_eq!(f.len(), 12, "{l}");
         assert_eq!(f[0], SPEC_VERSION, "{l}");
         let (i, j) = pairs.next().expect("more rows than pairs");
         let (x, y) = (stem(paths[i]), stem(paths[j]));

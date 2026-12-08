@@ -181,7 +181,7 @@ cast_rows = (out / "cast_dist.tsv").read_text().splitlines()[1:]
 expected = [(a, b) for i, a in enumerate(names) for b in names[i + 1 :]]
 check(len(cast_rows) == len(expected), "cast dist row count")
 for line, (a, b) in zip(cast_rows, expected):
-    version, ha, hb, d, n, _ = line.split("\t")
+    version, ha, hb, d, n, _ = line.split("\t")[:6]
     check(version == spec_version, f"spec version {version}, this build writes {spec_version}")
     check((ha, hb) == (stats[a]["profile_hash"], stats[b]["profile_hash"]), f"row order at {a} {b}")
     cast[frozenset((a, b))] = (int(d), int(n))

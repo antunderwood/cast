@@ -165,9 +165,14 @@ Algorithm, given A, B and the shared sites:
    from noise at that level.
 2. Let `w` be the window size in sites (default 1000) and `lambda = d / n * w` be the
    expected mismatches per window under clonal descent.
-3. Let `alpha` be the family-wise error rate (default 1e-3) and `m = max(1, n / w)` be
-   the number of windows. Let `T` be the smallest integer such that the Poisson upper
-   tail `P(X >= T | lambda) < alpha / m`, with a floor of 3.
+3. Let `alpha` be the family-wise error rate (default 1e-3) and
+   `m = max(1, floor(n / w))` be the number of whole windows. Let `T` be the smallest
+   integer such that the Poisson upper tail `P(X >= T | lambda) < alpha / m`, with a
+   floor of 3. An implementation MUST compute `T` with basic arithmetic in a fixed
+   order, not with a platform `exp`, so that every platform gives the same `T`: add
+   the Poisson terms `P(X = 0)`, `P(X = 1)`, ... and stop at the first `t` where
+   `1 - P(X <= t) < alpha / m`; then `T = t + 1`. A `T` above `w` masks nothing, so
+   the sum MAY stop at `T = w + 1`.
 4. Order shared sites by A's contig index, then by offset. Inside each contig, for
    every mismatch, take the window of up to `w` consecutive sites that starts at the
    mismatch and the window of up to `w` consecutive sites that ends at it. A window

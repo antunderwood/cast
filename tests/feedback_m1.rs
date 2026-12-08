@@ -217,16 +217,17 @@ fn dist_reports_all_pairs_with_d_and_n() {
     let lines: Vec<&str> = stdout.lines().collect();
     assert_eq!(
         lines[0],
-        "spec_version\ta_hash\tb_hash\td\tn\td_per_mb_shared"
+        "spec_version\ta_hash\tb_hash\td\tn\td_per_mb_shared\t\
+         d_filtered\tn_filtered\tmasked_sites\tmasked_differences\tw\talpha"
     );
     // d and n signed off in ticket 1 (tiny_pairs.tsv): a with b is 2 and 147,
     // as in the hand count. a and b share no site with c (different sequence).
     let ab = expected("tiny_pairs.tsv");
     assert!(ab.contains("a.fa\tb.fa\t2\t147\n"));
     let want = [
-        format!("cast:1-dev.1\t{HASH_A}\t{HASH_B}\t2\t147\t13605.442"),
-        format!("cast:1-dev.1\t{HASH_A}\t{HASH_C}\t0\t0\tNA"),
-        format!("cast:1-dev.1\t{HASH_B}\t{HASH_C}\t0\t0\tNA"),
+        format!("cast:1-dev.1\t{HASH_A}\t{HASH_B}\t2\t147\t13605.442\t2\t147\t0\t0\t1000\t0.001"),
+        format!("cast:1-dev.1\t{HASH_A}\t{HASH_C}\t0\t0\tNA\t0\t0\t0\t0\t1000\t0.001"),
+        format!("cast:1-dev.1\t{HASH_B}\t{HASH_C}\t0\t0\tNA\t0\t0\t0\t0\t1000\t0.001"),
     ];
     assert_eq!(
         &lines[1..],
@@ -243,7 +244,7 @@ fn dist_of_a_profile_with_itself() {
     // Rule 1: d = 0 and n = the site count (201, hand count).
     assert_eq!(
         row,
-        format!("cast:1-dev.1\t{HASH_A}\t{HASH_A}\t0\t201\t0.000")
+        format!("cast:1-dev.1\t{HASH_A}\t{HASH_A}\t0\t201\t0.000\t0\t201\t0\t0\t1000\t0.001")
     );
 }
 
