@@ -1,5 +1,5 @@
 //! Milestone 2 feedback test: the recombination filter (SPEC 4, F1) end to end on
-//! the hand-built pair in tests/test-files/m2/ (issue 40).
+//! the hand-built pairs in tests/test-files/m2/ (issues 40 and 41).
 //!
 //! Expected values: worked out by hand in tests/test-files/m2/README.md, then
 //! checked with `recomb_filter_free` and `_threshold` in
@@ -32,6 +32,12 @@ fn cast(args: &[&str]) -> String {
 }
 
 fn profile(test: &str, name: &str) -> PathBuf {
+    profile_with_sites(test, name, 4970)
+}
+
+/// Profiles tests/test-files/m2/{name}.fa and checks the site count, worked out
+/// by hand in README.md: a contig of L bases gives L - 30 sites.
+fn profile_with_sites(test: &str, name: &str, sites: u64) -> PathBuf {
     let dir = Path::new(env!("CARGO_TARGET_TMPDIR"))
         .join("feedback_m2")
         .join(test);
@@ -47,7 +53,7 @@ fn profile(test: &str, name: &str) -> PathBuf {
         out.to_str().unwrap(),
     ]);
     // Hand count: 5,000 random bases give 4,970 windows, all single-copy.
-    assert!(stdout.contains("\nsites\t4970\n"), "{stdout}");
+    assert!(stdout.contains(&format!("\nsites\t{sites}\n")), "{stdout}");
     out
 }
 
@@ -77,6 +83,87 @@ fn import_inside_a_contig_is_masked() {
     assert_eq!(filter_fields(&a, &b), want);
     // Rule 3 (symmetry) on this pair; ticket 41 tests it in general.
     assert_eq!(filter_fields(&b, &a), want);
+}
+
+/// Issue 41, case (a): the import of import_b.fa, with B's contig broken inside it
+/// at offset 1,910 (README.md). A is one contig. B loses the import SNP at 1,900,
+/// so d = 21, n = 4,300 and T = 15. Each B contig holds 10 or 9 import SNPs, under
+/// T, so the scan in B's order alone finds nothing. The scan in A's order masks
+/// [581, 2,479]: 1,899 sites, 19 differences.
+#[test]
+fn import_cut_by_a_contig_end_in_b_only() {
+    let a = profile("cut", "import_a");
+    let b = profile_with_sites("cut", "cut_b", 4940);
+    let want = ["21", "4300", "2", "2401", "1899", "19", "1000", "0.001"];
+    assert_eq!(filter_fields(&a, &b), want);
+    assert_eq!(filter_fields(&b, &a), want);
+}
+
+/// Issue 41, case (b): B is the reverse complement of import_b.fa. The sites and
+/// alleles are the same (canonical identifiers), B's order is A's reversed, and a
+/// forward window in one order is a backward window in the other, so every value
+/// equals the import-inside-a-contig pair.
+#[test]
+fn reverse_complemented_b_gives_the_same_values() {
+    let a = profile("rc", "import_a");
+    let b = profile("rc", "rc_b");
+    let want = ["22", "4310", "2", "2421", "1889", "20", "1000", "0.001"];
+    assert_eq!(filter_fields(&a, &b), want);
+    assert_eq!(filter_fields(&b, &a), want);
+}
+
+/// Issue 41, case (c): import_b.fa broken at 1,480 (next to the import) and 3,300,
+/// with the three contigs written last first. n = 4,310 - 20 - 30 = 4,260, T = 16.
+/// The scan in A's order masks [571, 2,459]: 1,889 sites, all 20 import SNPs. In B's
+/// order the contig of the import follows the contig of the genome's end; windows
+/// stop at that contig end, so they add nothing. A window that ran on across it
+/// would mask 849 more sites (README.md).
+#[test]
+fn reordered_b_contigs_give_the_same_mask() {
+    let a = profile("reorder", "import_a");
+    let b = profile_with_sites("reorder", "reorder_b", 4910);
+    let want = ["22", "4260", "2", "2371", "1889", "20", "1000", "0.001"];
+    assert_eq!(filter_fields(&a, &b), want);
+    assert_eq!(filter_fields(&b, &a), want);
+}
+
+/// Issue 41, case (d): d = 2 is below the filter (SPEC 4 step 1). d = 3 runs the
+/// filter, but T = 6 at the defaults, so no window of 3 differences reaches it.
+#[test]
+fn d_of_2_and_3_are_unchanged_at_the_defaults() {
+    let a = profile("small_d", "import_a");
+    let b2 = profile("small_d", "d2_b");
+    let b3 = profile("small_d", "d3_b");
+    let want2 = ["2", "4910", "2", "4910", "0", "0", "1000", "0.001"];
+    let want3 = ["3", "4880", "3", "4880", "0", "0", "1000", "0.001"];
+    assert_eq!(filter_fields(&a, &b2), want2);
+    assert_eq!(filter_fields(&b2, &a), want2);
+    assert_eq!(filter_fields(&a, &b3), want3);
+    assert_eq!(filter_fields(&b3, &a), want3);
+}
+
+/// Issue 41, case (e): T on its floor of 3. `cast dist` has no option for w or
+/// alpha (spec issue 39, open question 2), so this calls the library with w = 100
+/// and alpha = 0.1. For d = 3, n = 4,880: lambda = 0.0615, m = 48, alpha / m =
+/// 2.08e-3 and P(X >= 2) = 1.81e-3, so the Poisson rule gives 2 and the floor
+/// lifts it to 3. The 3 SNPs are shared sites 1,970, 1,980 and 1,990; the forward
+/// window from the first and the backward window from the last hit, and mask
+/// [1,891, 2,069]: 179 sites. With T = 2 the mask would be [1,881, 2,079].
+#[test]
+fn threshold_on_its_floor_of_3() {
+    let a = cast::read_profile(&profile("floor", "import_a")).unwrap();
+    let b = cast::read_profile(&profile("floor", "d3_b")).unwrap();
+    let p = cast::FilterParams::new(100, 0.1).unwrap();
+    assert_eq!(cast::threshold(3, 4880, &p), 3);
+    let want = cast::FilteredComparison {
+        unfiltered: cast::Comparison { d: 3, n: 4880 },
+        filtered: cast::Comparison { d: 0, n: 4701 },
+        masked_sites: 179,
+        masked_differences: 3,
+        params: p,
+    };
+    assert_eq!(cast::filtered_distance(&a, &b, &p).unwrap(), want);
+    assert_eq!(cast::filtered_distance(&b, &a, &p).unwrap(), want);
 }
 
 /// Rule 5 (self): nothing differs, so nothing is masked.

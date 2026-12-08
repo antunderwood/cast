@@ -406,6 +406,35 @@ mod tests {
         assert_eq!((r.masked_sites, r.filtered.d), (0, 12));
     }
 
+    /// SPEC 4 known behaviour: in a pair at outbreak distance, T is 3, so 3 clonal
+    /// SNPs within w shared sites are masked as if they were an import. 1.2 million
+    /// shared sites, 10 SNPs: 7 spread 100,000 sites apart and 3 within 400 sites.
+    #[test]
+    fn three_clustered_clonal_snps_are_masked() {
+        let n = 1_200_000u32;
+        let snp = |i: u32| {
+            (i % 100_000 == 50_000 && i < 750_000) || [900_000, 900_200, 900_400].contains(&i)
+        };
+        let a_alleles = vec![b'A'; n as usize];
+        let b_alleles: Vec<u8> = (0..n).map(|i| if snp(i) { b'C' } else { b'A' }).collect();
+        let at: Vec<(u32, u32)> = (0..n).map(|i| (0, i)).collect();
+        let (a, b) = (profile(&a_alleles, &at), profile(&b_alleles, &at));
+        let p = FilterParams::default();
+        assert_eq!(threshold(10, 1_200_000, &p), 3);
+        let r = filtered_distance(&a, &b, &p).unwrap();
+        assert_eq!(
+            r.unfiltered,
+            Comparison {
+                d: 10,
+                n: 1_200_000
+            }
+        );
+        // Backward windows from 900,400 and forward windows from 900,000 hit:
+        // sites 899,401 to 900,999 are masked, with the 3 clustered SNPs in them.
+        assert_eq!((r.masked_sites, r.masked_differences), (1_599, 3));
+        assert_eq!(r.filtered.d, 7);
+    }
+
     #[test]
     fn exp_neg_is_close_to_exp() {
         for i in 0..=5000 {
