@@ -68,7 +68,9 @@ the order the files were given (1 with 2, 1 with 3, ..., 2 with 3, ...).
 `d_per_mb_shared` is computed as `d / n * 1000000` in 64-bit floating point and
 written with 3 decimals; it is `NA` when `n = 0`. It is SNPs per million shared
 sites, not per million bases. `cast dist` checks that all profiles have the same
-spec version and k before it writes anything.
+spec version and k before it writes anything. Since issue 40, six more columns follow
+`d_per_mb_shared`: `d_filtered`, `n_filtered`, `masked_sites`, `masked_differences`,
+`w` and `alpha` (the recombination filter, SPEC 4).
 
 Reference construction of the hash, in Python, from a list of (site_id, allele)
 pairs. It shares no code with the Rust crate. It is also in

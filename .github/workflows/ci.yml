@@ -47,6 +47,8 @@ jobs:
         run: cargo clippy --all-targets --locked -- -D warnings
       - name: Milestone 1 feedback test
         run: cargo test --locked --test feedback_m1
+      - name: Milestone 2 feedback test
+        run: cargo test --locked --test feedback_m2
       - name: All tests
         run: cargo test --locked
       - uses: actions/setup-python@v5
