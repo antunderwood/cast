@@ -5,7 +5,7 @@
 #
 # Writes the 70 simulated assemblies with poc/sim.py (seed 20261204) into SIM_DIR,
 # unless SIM_DIR already holds a complete set, then runs the ignored tests in
-# tests/parity_poc.rs and tests/parity_recomb.rs in release mode. With no SIM_DIR, a temporary folder is used
+# tests/parity_poc.rs, tests/parity_recomb.rs and tests/parity_sketch.rs in release mode. With no SIM_DIR, a temporary folder is used
 # and removed at the end. Expected values are in tests/expected/m1/ (ticket 1).
 # The accuracy tables are a report, except three bounds on the clonal pairs that
 # fail the run (issue 32): no d above the true distance, no d more than 1 below
@@ -17,6 +17,14 @@
 # filter on every pair into SIM_DIR/recomb_reference.tsv, and tests/parity_recomb.rs
 # checks the Rust values against it (tolerance 0) and gates the filter on the
 # simulation truth. Expected values are in tests/expected/m2/.
+#
+# Then the site-keyed sketch (issue 51): `cast sketch` writes a sketch of each of
+# the 60 lab A profiles into SIM_DIR/casts, scripts/sketch_reference.py (a second
+# implementation in Python) writes the expected `cast sketch-dist` rows into
+# SIM_DIR/sketch_reference.tsv and the expected entries into
+# SIM_DIR/sketch_reference_entries.tsv, and tests/parity_sketch.rs checks the Rust
+# sketch files and `cast sketch-dist` output against them (tolerance 0) and gates
+# recall, entry counts and file sizes. Expected values are in tests/expected/m3/.
 set -euo pipefail
 
 root="$(cd "$(dirname "$0")/.." && pwd)"
@@ -74,4 +82,15 @@ for fa in "$sim"/*@labA.fa; do
 done
 python3 scripts/recomb_reference.py "$sim/castp" "$sim/recomb_reference.tsv"
 CAST_SIM_DIR="$sim" cargo test --locked --release --test parity_recomb -- --ignored --nocapture --test-threads 1
+
+# Sketches are written again on every run, as the profiles are.
+rm -rf "$sim/casts"
+mkdir "$sim/casts"
+for p in "$sim"/castp/*.castp; do
+    name="$(basename "$p" .castp)"
+    target/release/cast sketch "$p" --output "$sim/casts/$name.casts" >/dev/null
+done
+python3 scripts/sketch_reference.py "$sim/castp" "$sim/sketch_reference.tsv" \
+    "$sim/sketch_reference_entries.tsv"
+CAST_SIM_DIR="$sim" cargo test --locked --release --test parity_sketch -- --ignored --nocapture --test-threads 1
 echo "run_parity.sh: ${SECONDS} s" >&2
