@@ -14,6 +14,7 @@ pub mod io;
 pub mod profile;
 pub mod recomb;
 mod site;
+pub mod sketch;
 
 pub use distance::{distance, Comparison, VersionError};
 pub use io::{read_assembly, read_profile, write_profile, CastIoError, Contig};
@@ -24,6 +25,10 @@ pub use profile::{
 pub use recomb::{
     filtered_distance, threshold, FilterParams, FilteredComparison, ParamError, DEFAULT_ALPHA,
     DEFAULT_WINDOW,
+};
+pub use sketch::{
+    compare_sketches, read_sketch, site_hash, write_sketch, Sketch, SketchComparison,
+    SketchIoError, SketchMismatch, SKETCH_SCALE,
 };
 
 /// Spec version written into every profile (docs/SPEC.md section 1). Until the

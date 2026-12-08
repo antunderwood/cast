@@ -1,6 +1,6 @@
 # 0002. Make the recombination filter symmetric by masking the union of both scans
 
-- Status: proposed
+- Status: accepted (Ant, 2026-12-08)
 - Date: 2026-12-04
 - Deciders: Ant
 - Kind: scientific
