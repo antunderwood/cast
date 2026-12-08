@@ -211,6 +211,10 @@ a distance.
 Let `H` be a fixed, public, seedless 64-bit mixing function of the site identifier.
 Default is the SplitMix64 finaliser. A site is kept in the sketch if
 `H(identifier) < 2^64 / s`, with default scale `s = 1000`.
+In whole numbers this is exactly `H <= floor((2^64 - 1) / s)`, one integer
+division. Implementations MUST give the same result as this integer form and
+MUST NOT compute `2^64 / s` in floating point (issue 48). The sketch file layout
+is in record 0012.
 
 Critically, the **allele is not hashed**. Every genome that possesses a site keeps it
 regardless of which allele it carries, so two sketches compare alleles at the same
@@ -220,7 +224,9 @@ substitution divergence is confounded with gene content.
 
 From two sketches:
 
-- **shared-site Jaccard** estimates gene content similarity;
+- **shared-site Jaccard** estimates gene content similarity; it also falls with
+  divergence (a substitution in a flank removes the site), repeats and assembly
+  quality;
 - **allele mismatch rate** over shared sketch sites estimates substitution divergence;
 - the estimated substitution count is the mismatch count multiplied by `s`.
 
@@ -228,6 +234,8 @@ Known behaviour at `s = 1000`: about 1,200 entries and 10 kB per 1.6 Mb genome;
 100% recall of true neighbours within 25 SNPs in a small test population; the
 substitution estimate is usable above roughly 1,000 SNPs and returns zero below that,
 as expected from the sampling rate. Do not present it as an outbreak-level distance.
+The recombination filter (section 4) does not act on sketches: a close relative
+with a large import can get enough mismatches to leave the shortlist.
 
 ---
 
