@@ -15,7 +15,8 @@ different major versions MUST NOT be compared; an implementation encountering a
 mismatch MUST return an error naming both versions.
 
 The spec version pins, at minimum: `k`, the canonicalisation rule, the site filters,
-the sketch hash and scale, the profile serialisation, and the threshold ladder. Any
+the sketch hash and scale, the profile serialisation, the recombination filter
+variant and defaults (F1, `w` = 1000, `alpha` = 1e-3; section 4), and the threshold ladder. Any
 change to any of these is a major version bump. This is the only shared object in
 CAST and it is deliberately small, testable and versioned.
 
