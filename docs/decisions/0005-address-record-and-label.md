@@ -29,6 +29,8 @@ The **label** has the form `SAL1-L12045:3.1.1.2.1`. `SAL` is the species code fr
 
 Where a private isolate would found a cluster, its label ends with a provisional part `P-<LABCODE>-<counter>`, for example `SAL1-L12045:3.P-LABX-7`. After deposit, the provisional name stays as a synonym of the public label. (Changed by Ant, 2026-12-09: the part is `P-<LABCODE>-<counter>-<hash>`, where `<hash>` is the first 4 hex digits of the profile hash, for example `SAL1-L12045:3.P-LABX-7-3f7b`. Nobody issues lab codes, so two labs can pick one code; the tag stops two different isolates from getting one label, and catches a counter restored from an old backup. SPEC 7.5, record 0013.)
 
+A label may also be read one level at a time with a Damm check digit, for example `SAL1 t5 140022-4`. (Added 2026-12-09, issue 65; SPEC 7.5. The digit covers the level and the number; it is for display only.)
+
 When the spec major version changes, the new version publishes an old-to-new label map, and labs publish both labels for 12 months.
 
 ## Consequences

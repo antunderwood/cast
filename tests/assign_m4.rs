@@ -477,7 +477,54 @@ fn labels_match_hand_derivation() {
     }
     // L to R took 1 to 6: the counter holds the next number.
     assert_eq!(read(&c), "7\n", "counter after the run");
-    assert_eq!(stdout, "isolates\t7\nprovisional\t6\n");
+    // Issue 65: the spoken form of each numbered level. Check digits worked out
+    // by hand with the published Damm table over the place of the level (t50 = 0
+    // to t0 = 5) then the number: 01 gives 3, 13 gives 0, 23 gives 2, 33 gives 5,
+    // 43 gives 4, 44 gives 2, 54 gives 4. M and R found at t50 or coarser, so
+    // they have no numbered level.
+    let spoken = |g: &str, forms: &[&str]| -> String {
+        forms
+            .iter()
+            .map(|f| format!("spoken\tPRIV_{g}\t{f}\n"))
+            .collect()
+    };
+    let want = [
+        "isolates\t7\nprovisional\t6\n".to_string(),
+        spoken(
+            "K",
+            &[
+                "TST1 t50 1-3",
+                "TST1 t25 3-0",
+                "TST1 t10 3-2",
+                "TST1 t5 3-5",
+                "TST1 t2 4-2",
+                "TST1 t0 4-4",
+            ],
+        ),
+        spoken("L", &["TST1 t50 1-3", "TST1 t25 3-0", "TST1 t10 3-2"]),
+        spoken("N", &["TST1 t50 1-3"]),
+        spoken(
+            "O",
+            &[
+                "TST1 t50 1-3",
+                "TST1 t25 3-0",
+                "TST1 t10 3-2",
+                "TST1 t5 3-5",
+                "TST1 t2 3-4",
+            ],
+        ),
+        spoken(
+            "Q",
+            &[
+                "TST1 t50 1-3",
+                "TST1 t25 3-0",
+                "TST1 t10 3-2",
+                "TST1 t5 3-5",
+            ],
+        ),
+    ]
+    .concat();
+    assert_eq!(stdout, want);
     assert!(!lock_of(&c).exists(), "the lock is removed after the run");
     // Rule 10: the table does not change.
     assert_eq!(

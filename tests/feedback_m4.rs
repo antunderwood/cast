@@ -1050,3 +1050,85 @@ fn refusals() {
     assert!(!out.exists(), "a refused run must not write the table");
     assert!(!recs.exists(), "a refused run must not write records");
 }
+
+/// Issue 65: `cast name build --spoken` prints the spoken form of each level of each
+/// label, and `cast name spoken` reads one back and refuses a wrong check digit.
+/// Check digits worked out by hand with the published Damm table over the
+/// place of the level (t50 = 0 to t0 = 5) then the number: 01 gives 3, 11 gives
+/// 7, 21 gives 0, 31 gives 9, 41 gives 6, 51 gives 5, 02 gives 1.
+#[test]
+fn spoken_forms_printed_and_checked() {
+    let d = out_dir("spoken");
+    let (table, records) = (d.join("table.tsv"), d.join("records.jsonl"));
+    let snaps = [m4("S1.tsv"), m4("S2.tsv")];
+    let stdout = cast(&[
+        "name",
+        "build",
+        "--species",
+        "TST",
+        "--snapshots",
+        s(&snaps[0]),
+        s(&snaps[1]),
+        "--profiles",
+        s(profiles()),
+        "-o",
+        s(&table),
+        "--records",
+        s(&records),
+        "--spoken",
+    ]);
+    let spoken: Vec<&str> = stdout
+        .lines()
+        .filter(|l| l.starts_with("spoken\t"))
+        .collect();
+    // Every hand label numbers all 6 levels t50 to t0.
+    assert_eq!(spoken.len(), 6 * GENOMES.len());
+    let a: Vec<&str> = spoken
+        .iter()
+        .take(6)
+        .map(|l| l.split('\t').nth(2).unwrap())
+        .collect();
+    // A: TST1-L1:1.1.1.1.1
+    assert_eq!(
+        a,
+        [
+            "TST1 t50 1-3",
+            "TST1 t25 1-7",
+            "TST1 t10 1-0",
+            "TST1 t5 1-9",
+            "TST1 t2 1-6",
+            "TST1 t0 1-5"
+        ]
+    );
+    assert!(spoken[0].starts_with("spoken\tTEST_A.1\t"));
+    // B: TST1-L2:2.2.2.2.2
+    assert_eq!(spoken[6], "spoken\tTEST_B.1\tTST1 t50 2-1");
+    // Without --spoken, build prints the counts only.
+    let quiet = d.join("quiet");
+    fs::create_dir_all(&quiet).unwrap();
+    let stdout = cast(&[
+        "name",
+        "build",
+        "--species",
+        "TST",
+        "--snapshots",
+        s(&snaps[0]),
+        s(&snaps[1]),
+        "--profiles",
+        s(profiles()),
+        "-o",
+        s(&quiet.join("table.tsv")),
+        "--records",
+        s(&quiet.join("records.jsonl")),
+    ]);
+    assert_eq!(stdout, "genomes\t10\nfounders\t9\n");
+
+    assert_eq!(
+        cast(&["name", "spoken", "TST1 t50 2-1", "SAL1 t5 140022-4"]),
+        "TST1 t50 2-1\tTST\t1\t50\t2\nSAL1 t5 140022-4\tSAL\t1\t5\t140022\n"
+    );
+    let out = run(&["name", "spoken", "SAL1 t2 140022-4"]);
+    assert!(!out.status.success(), "a misheard level is refused");
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(err.contains("wrong check digit"), "{err}");
+}
