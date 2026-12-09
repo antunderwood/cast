@@ -113,6 +113,62 @@ at each level, or all candidates where the genome founds), by filtered `d`, then
 by order key. `mask` holds a fixed statement: `cast` does not check the mask
 (SPEC 7.2).
 
+**Record of a private isolate** (`cast name assign`, issue 60). The same keys
+in the same order, with these differences:
+
+- `accession` is the profile file stem (`PRIV_K` for `PRIV_K.castp`). Two
+  profiles with one stem are refused.
+- Two keys follow `accession`: `"private":true`, then `provisional_at`, the
+  level `t` at which the isolate would found a cluster (where its label has the
+  provisional part), or `null` if it joined a founder at every level. Records
+  made by `cast name build` do not carry these two keys, so their bytes do not
+  change.
+- `first_public_date` is `null`. `read_platform` is the value of
+  `--read-platform`, or `null` without it.
+- `flags` follows `read_platform`: a list of words, `["ont-only"]` with
+  `--ont-only` and `[]` without it. SPEC 7.2 requires the flag `ont-only` on the
+  record of a private isolate with ONT reads only. Records made by `cast name
+  build` do not carry `flags` (no ONT-only genome is eligible), so their bytes do
+  not change.
+- `mask` holds a fixed statement that the mask is the lab's to apply and is not
+  checked by `cast`.
+- `levels` holds only the levels at which the isolate joined a founder, coarse
+  to fine (8 if `provisional_at` is `null`). The level of the provisional part
+  has no founder, so it has no entry.
+- `snapshot_id` and `anchors_snapshot_id` are the last snapshot of the founder
+  table named against.
+
+The provisional part of a label is `P-<LABCODE>-<counter>-<hash>`, where
+`<hash>` is the first 4 hex digits of the isolate's profile hash (Ant,
+2026-12-09; SPEC 7.5): `TST1-L1:3.3.P-LABX-1-78e7`. Nobody issues lab codes, so
+two labs can pick one code, and a lab can restore its counter from an old backup.
+The tag keeps two different isolates from getting one label in both cases. Label
+of a private isolate that would found at t50 or coarser: `TST1-P-LABX-2-6e4c`,
+with no `L` number (SPEC 7.5). Ant chose this form (card, 2026-12-09). Other forms considered:
+`TST1-L0:P-LABX-2` (reads as a real cluster 0) and `TST1-LP-LABX-2` (looks like
+an `L` number).
+
+`cast name assign` reads the founder table, refuses it if its species code is
+unknown or its spec version or ladder differs from this build's, and checks every
+label against the founder columns. It refuses a private isolate whose name (the
+profile file stem) is the accession of a founder in the table. Before it compares
+anything, it checks that `<founders>/<accession>.castp` exists for every founder
+in the table, and that the output folder exists. It refuses a founder profile
+whose hash or spec version differs from the table when it reads it, and a private
+profile of another spec version. It never writes a founder table (spec issue 57,
+rule 10).
+
+With a counter, `cast name assign` creates `<counter>.lock` (create-new, so it
+fails if the file exists) before it reads the counter, and removes it after the
+records are written, or when the run fails. A run that finds the lock refuses
+and changes nothing: another run holds the counter, or a crashed run left a
+stale lock, which the lab removes by hand. The counter is increased with an
+overflow check.
+
+`cast name assign` does not check that a private isolate passes the structural
+gates or that its profile was made after the per-base mask (SPEC 7.2). These are
+the lab's to apply, and the record says so in `mask`.
+
 `cast name build` reads the previous founder table (optional) and the snapshot
 lists, and checks the spec version and species of each, and that no snapshot ID
 or accession is given twice. Before it compares any genome, it checks that a

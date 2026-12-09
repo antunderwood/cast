@@ -23,7 +23,7 @@ use thiserror::Error;
 pub const LADDER: [u64; 8] = [250, 100, 50, 25, 10, 5, 2, 0];
 
 /// Index of the t50 level in [`LADDER`]: the first number of a label.
-const T50: usize = 2;
+pub(crate) const T50: usize = 2;
 
 /// Species codes (SPEC 7.5): code, species.
 pub const SPECIES_CODES: &[(&str, &str)] = &[
@@ -101,6 +101,33 @@ pub enum NameError {
     },
     #[error("{0}")]
     Compare(#[from] crate::distance::VersionError),
+    #[error(
+        "{isolate}: would found a cluster at t{t}, so its label needs a provisional part \
+         P-<LABCODE>-<counter>-<hash> (SPEC 7.5); give --lab and --counter"
+    )]
+    NeedsProvisional { isolate: String, t: u64 },
+    #[error("{path}: counter file: {reason}")]
+    Counter { path: PathBuf, reason: String },
+    #[error("lab code {0:?} must be 1 or more ASCII letters or digits")]
+    LabCode(String),
+    #[error("isolate {0} is given twice (profile file stems must differ)")]
+    IsolateRepeated(String),
+    #[error("isolate name {0:?} (the profile file stem) must be one word with no comma or \"")]
+    IsolateName(String),
+    #[error(
+        "isolate {0} has the accession of a founder in the table; a private isolate needs \
+         another name (rename its profile file)"
+    )]
+    IsolateIsFounder(String),
+    #[error("{accession}: no founder profile file {path}")]
+    FounderFile { accession: String, path: PathBuf },
+    #[error("{path}: output folder does not exist")]
+    OutputFolder { path: PathBuf },
+    #[error(
+        "{lock}: lock file exists: another assign run holds the counter {counter}, or remove \
+         the stale lock"
+    )]
+    CounterLocked { lock: PathBuf, counter: PathBuf },
 }
 
 /// One genome of a snapshot list.
@@ -173,15 +200,32 @@ pub struct Record {
     pub species: String,
     pub snapshot_id: String,
     pub label: String,
+    /// The INSDC accession, or for a private isolate the profile file stem.
     pub accession: String,
+    /// `Some` for a private isolate named by `cast name assign` (record 0013).
+    pub private: Option<PrivateMark>,
     pub profile_hash: String,
-    pub first_public_date: String,
-    pub read_platform: String,
+    /// `None` for a private isolate: it has no INSDC date.
+    pub first_public_date: Option<String>,
+    /// `None` when not given (a private isolate named without --read-platform).
+    pub read_platform: Option<String>,
     pub mask: String,
+    /// Coarse to fine. A private isolate has only the levels it joined.
     pub levels: Vec<RecordLevel>,
     /// Anchors were chosen when the genome was named, in this snapshot.
     pub anchors_snapshot_id: String,
     pub anchors: Vec<Anchor>,
+}
+
+/// What a record of a private isolate adds (record 0013).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PrivateMark {
+    /// The level at which it would found a cluster, where its label has the
+    /// provisional part; `None` if it joined a founder at every level.
+    pub provisional_at: Option<u64>,
+    /// The isolate has ONT reads only: its record carries the flag `ont-only`
+    /// (SPEC 7.2).
+    pub ont_only: bool,
 }
 
 /// Check a species code against [`SPECIES_CODES`].
@@ -195,7 +239,7 @@ pub fn check_species(code: &str) -> Result<(), NameError> {
 }
 
 /// `cast:1-dev.1` and `cast:1` both give 1.
-fn spec_major(version: &str) -> &str {
+pub(crate) fn spec_major(version: &str) -> &str {
     let rest = version.strip_prefix("cast:").unwrap_or(version);
     rest.split('-').next().unwrap_or(rest)
 }
@@ -222,7 +266,7 @@ fn is_hash(s: &str) -> bool {
     s.len() == 64 && s.bytes().all(|c| matches!(c, b'0'..=b'9' | b'a'..=b'f'))
 }
 
-fn is_token(s: &str) -> bool {
+pub(crate) fn is_token(s: &str) -> bool {
     !s.is_empty() && !s.chars().any(|c| c.is_whitespace() || c == ',' || c == '"')
 }
 
@@ -458,7 +502,7 @@ pub fn read_founder_table(path: &Path) -> Result<FounderTable, NameError> {
 }
 
 /// Write a file under a temporary name beside `path`, then rename it.
-fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), NameError> {
+pub(crate) fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), NameError> {
     let mut tmp_name = path.file_name().unwrap_or_default().to_os_string();
     tmp_name.push(format!(".tmp{}", std::process::id()));
     let tmp = path.with_file_name(tmp_name);
@@ -508,7 +552,7 @@ pub fn write_founder_table(path: &Path, t: &FounderTable) -> Result<(), NameErro
     write_atomic(path, founder_table_text(t).as_bytes())
 }
 
-fn json_str(s: &str) -> String {
+pub(crate) fn json_str(s: &str) -> String {
     let mut o = String::from("\"");
     for c in s.chars() {
         match c {
@@ -535,22 +579,39 @@ fn json_comparison(c: &FilteredComparison) -> String {
 
 /// One record as one line of JSON, keys in a fixed order (record 0013).
 pub fn record_json(r: &Record) -> String {
+    let opt = |v: &Option<String>| v.as_deref().map_or_else(|| "null".to_string(), json_str);
     let mut s = String::from("{");
     write!(
         s,
-        "\"spec_version\":{},\"species\":{},\"snapshot_id\":{},\"label\":{},\"accession\":{},\
-         \"profile_hash\":{},\"first_public_date\":{},\"read_platform\":{},\"mask\":{},\"levels\":[",
+        "\"spec_version\":{},\"species\":{},\"snapshot_id\":{},\"label\":{},\"accession\":{},",
         json_str(&r.spec_version),
         json_str(&r.species),
         json_str(&r.snapshot_id),
         json_str(&r.label),
         json_str(&r.accession),
-        json_str(&r.profile_hash),
-        json_str(&r.first_public_date),
-        json_str(&r.read_platform),
-        json_str(&r.mask)
     )
     .unwrap();
+    // Only records of private isolates carry these two keys (record 0013).
+    if let Some(m) = r.private {
+        let at = m
+            .provisional_at
+            .map_or("null".to_string(), |t| t.to_string());
+        write!(s, "\"private\":true,\"provisional_at\":{at},").unwrap();
+    }
+    write!(
+        s,
+        "\"profile_hash\":{},\"first_public_date\":{},\"read_platform\":{},",
+        json_str(&r.profile_hash),
+        opt(&r.first_public_date),
+        opt(&r.read_platform),
+    )
+    .unwrap();
+    // Only records of private isolates carry the flags (record 0013).
+    if let Some(m) = r.private {
+        let flags = if m.ont_only { "\"ont-only\"" } else { "" };
+        write!(s, "\"flags\":[{flags}],").unwrap();
+    }
+    write!(s, "\"mask\":{},\"levels\":[", json_str(&r.mask)).unwrap();
     for (i, l) in r.levels.iter().enumerate() {
         if i > 0 {
             s.push(',');
@@ -606,8 +667,8 @@ struct Entry {
 }
 
 /// The state of the leader rule: the founders so far.
-struct State {
-    rows: Vec<FounderRow>,
+pub(crate) struct State {
+    pub(crate) rows: Vec<FounderRow>,
     /// (level index, parent founder accession) -> founder rows at that level in
     /// that parent, in order. The parent of level 0 is "".
     by_parent: HashMap<(usize, String), Vec<usize>>,
@@ -616,7 +677,7 @@ struct State {
     /// (level index, founder accession) -> its number at that level: founders of
     /// one level are numbered across the species in order (SnapperDB style; Ant,
     /// 2026-12-09), so a fine number never depends on the levels above it.
-    number: HashMap<(usize, String), usize>,
+    pub(crate) number: HashMap<(usize, String), usize>,
 }
 
 impl State {
@@ -636,6 +697,47 @@ impl State {
         };
         (level, parent)
     }
+    /// The state after a founder table, with the spec version and species of
+    /// the table checked against `spec_version` and `species`, and every label
+    /// checked against its founder columns.
+    pub(crate) fn from_table(
+        table: FounderTable,
+        species: &str,
+        spec_version: &str,
+    ) -> Result<(Self, Vec<String>), NameError> {
+        if table.spec_version != spec_version {
+            return Err(NameError::SpecVersion {
+                what: "founder table".into(),
+                found: table.spec_version,
+                expected: spec_version.into(),
+            });
+        }
+        if table.species != species {
+            return Err(NameError::SpeciesMismatch {
+                what: "founder table".into(),
+                found: table.species,
+                expected: species.into(),
+            });
+        }
+        let mut state = Self::new();
+        for row in table.rows {
+            let (acc, label, founders) = (
+                row.accession.clone(),
+                row.label.clone(),
+                row.founders.clone(),
+            );
+            state.add(row);
+            let want = state.label(species, spec_version, &founders);
+            if label != want {
+                return Err(NameError::LabelMismatch {
+                    accession: acc,
+                    found: label,
+                    expected: want,
+                });
+            }
+        }
+        Ok((state, table.snapshots))
+    }
     fn add(&mut self, row: FounderRow) {
         let r = self.rows.len();
         for level in row.founds_at..LADDER.len() {
@@ -650,7 +752,12 @@ impl State {
         self.rows.push(row);
     }
     /// The label for a genome with these founders (SPEC 7.5).
-    fn label(&self, species: &str, spec_version: &str, founders: &[String; 8]) -> String {
+    pub(crate) fn label(
+        &self,
+        species: &str,
+        spec_version: &str,
+        founders: &[String; 8],
+    ) -> String {
         let number = |level: usize| self.number[&(level, founders[level].clone())];
         let mut s = format!("{species}{}-L{}:", spec_major(spec_version), number(T50));
         for level in T50 + 1..LADDER.len() {
@@ -689,38 +796,8 @@ pub fn build(
     let mut ids: Vec<String> = Vec::new();
     let mut seen_acc = HashSet::new();
     if let Some(p) = previous {
-        if p.spec_version != spec_version {
-            return Err(NameError::SpecVersion {
-                what: "founder table".into(),
-                found: p.spec_version,
-                expected: spec_version,
-            });
-        }
-        if p.species != species {
-            return Err(NameError::SpeciesMismatch {
-                what: "founder table".into(),
-                found: p.species,
-                expected: species.into(),
-            });
-        }
-        ids = p.snapshots;
-        for row in p.rows {
-            seen_acc.insert(row.accession.clone());
-            let (acc, label, founders) = (
-                row.accession.clone(),
-                row.label.clone(),
-                row.founders.clone(),
-            );
-            state.add(row);
-            let want = state.label(species, &spec_version, &founders);
-            if label != want {
-                return Err(NameError::LabelMismatch {
-                    accession: acc,
-                    found: label,
-                    expected: want,
-                });
-            }
-        }
+        (state, ids) = State::from_table(p, species, &spec_version)?;
+        seen_acc.extend(state.rows.iter().map(|r| r.accession.clone()));
     }
     let mut entries = Vec::new();
     for s in snapshots {
@@ -770,77 +847,36 @@ pub fn build(
     });
 
     let mut cache: HashMap<String, Profile> = HashMap::new();
-    let get = |cache: &mut HashMap<String, Profile>, acc: &str, hash: &str| {
-        ensure_loaded(cache, load, acc, hash, &spec_version)
-    };
     let params = FilterParams::default();
     let mut records = Vec::with_capacity(entries.len());
     for e in &entries {
         let g = &e.genome;
-        get(&mut cache, &g.accession, &g.profile_hash)?;
-        // Every founder that this genome may be compared with must be loaded.
-        let mut founders: [String; 8] = Default::default();
-        let mut levels: Vec<RecordLevel> = Vec::with_capacity(LADDER.len());
-        let mut compared: Vec<(usize, FilteredComparison)> = Vec::new();
-        let mut done: HashMap<usize, FilteredComparison> = HashMap::new();
-        let mut founds_at = None;
-        for (level, &t) in LADDER.iter().enumerate() {
-            let key = State::parent_key(level, &founders);
-            let candidates: Vec<usize> = state.by_parent.get(&key).cloned().unwrap_or_default();
-            // Candidates are taken in order and the first that passes is chosen.
-            // Distances run `threads` at a time; the choice still runs in order, so
-            // the thread count cannot change the result.
-            let mut chosen = None;
-            'scan: for batch in candidates.chunks(threads.max(1)) {
-                for &r in batch {
-                    let row = &state.rows[r];
-                    get(&mut cache, &row.accession, &row.profile_hash)?;
-                }
-                let gp = &cache[&g.accession];
-                let todo: Vec<usize> = batch
-                    .iter()
-                    .copied()
-                    .filter(|r| !done.contains_key(r))
-                    .collect();
-                let results = compare_all(gp, &todo, &state, &cache, &params)?;
-                done.extend(todo.into_iter().zip(results));
-                for &r in batch {
-                    let c = done[&r];
-                    if !compared.iter().any(|(x, _)| *x == r) {
-                        compared.push((r, c));
-                    }
-                    let fp = &cache[&state.rows[r].accession];
-                    if passes(&c, t, gp.sites().len(), fp.sites().len()) {
-                        chosen = Some((r, c));
-                        break 'scan;
-                    }
-                }
-            }
-            match chosen {
-                Some((r, c)) => {
-                    founders[level] = state.rows[r].accession.clone();
-                    levels.push(RecordLevel {
-                        t,
-                        founder: state.rows[r].accession.clone(),
-                        founder_profile_hash: state.rows[r].profile_hash.clone(),
-                        comparison: c,
-                    });
-                }
-                None => {
-                    founds_at = Some(level);
-                    let gp = &cache[&g.accession];
-                    let selfc = filtered_distance(gp, gp, &params)?;
-                    for (l, &tl) in LADDER.iter().enumerate().skip(level) {
-                        founders[l] = g.accession.clone();
-                        levels.push(RecordLevel {
-                            t: tl,
-                            founder: g.accession.clone(),
-                            founder_profile_hash: g.profile_hash.clone(),
-                            comparison: selfc,
-                        });
-                    }
-                    break;
-                }
+        let gp = load_checked(load, &g.accession, &g.profile_hash, &spec_version)?;
+        let Naming {
+            mut founders,
+            mut levels,
+            compared,
+            founds_at,
+        } = name_one(
+            &state,
+            &gp,
+            &mut cache,
+            load,
+            &spec_version,
+            &params,
+            threads,
+        )?;
+        // Step 3: the genome founds a cluster here and at every finer level.
+        if let Some(level) = founds_at {
+            let selfc = filtered_distance(&gp, &gp, &params)?;
+            for (l, &tl) in LADDER.iter().enumerate().skip(level) {
+                founders[l] = g.accession.clone();
+                levels.push(RecordLevel {
+                    t: tl,
+                    founder: g.accession.clone(),
+                    founder_profile_hash: g.profile_hash.clone(),
+                    comparison: selfc,
+                });
             }
         }
         if let Some(at) = founds_at {
@@ -859,22 +895,11 @@ pub fn build(
             let last = state.rows.len() - 1;
             state.rows[last].label = label.clone();
         }
-        // Anchors: the 3 nearest founders compared while naming (Ant, 2026-12-09),
-        // by filtered d, then order (row index follows the order key).
-        compared.sort_by_key(|(r, c)| (c.filtered.d, *r));
-        let anchors = compared
-            .iter()
-            .take(ANCHORS)
-            .map(|(r, c)| Anchor {
-                accession: state.rows[*r].accession.clone(),
-                profile_hash: state.rows[*r].profile_hash.clone(),
-                comparison: *c,
-            })
-            .collect();
-        // Only founders are ever compared again: drop the profile of a genome
-        // that founds nowhere.
-        if founds_at.is_none() {
-            cache.remove(&g.accession);
+        let anchors = anchors(&state, compared);
+        // Only founders are ever compared again: keep the profile of a genome
+        // that founds somewhere, and drop the others.
+        if founds_at.is_some() {
+            cache.insert(g.accession.clone(), gp);
         }
         records.push(Record {
             spec_version: spec_version.clone(),
@@ -882,9 +907,10 @@ pub fn build(
             snapshot_id: e.snapshot_id.clone(),
             label,
             accession: g.accession.clone(),
+            private: None,
             profile_hash: g.profile_hash.clone(),
-            first_public_date: g.first_public_date.clone(),
-            read_platform: g.read_platform.clone(),
+            first_public_date: Some(g.first_public_date.clone()),
+            read_platform: Some(g.read_platform.clone()),
             mask: MASK_STATEMENT.to_string(),
             levels,
             anchors_snapshot_id: e.snapshot_id.clone(),
@@ -900,17 +926,13 @@ pub fn build(
     Ok((table, records))
 }
 
-/// Read the profile of `acc` into `cache` once, and check its version and hash.
-fn ensure_loaded(
-    cache: &mut HashMap<String, Profile>,
+/// Read the profile of `acc`, and check its spec version and its hash.
+pub(crate) fn load_checked(
     load: &dyn Fn(&str) -> Result<Profile, NameError>,
     acc: &str,
     hash: &str,
     spec_version: &str,
-) -> Result<(), NameError> {
-    if cache.contains_key(acc) {
-        return Ok(());
-    }
+) -> Result<Profile, NameError> {
     let p = load(acc)?;
     if p.spec_version() != spec_version {
         return Err(NameError::SpecVersion {
@@ -927,8 +949,117 @@ fn ensure_loaded(
             expected: hash.to_string(),
         });
     }
-    cache.insert(acc.to_string(), p);
-    Ok(())
+    Ok(p)
+}
+
+/// What steps 2 and 3 of the leader rule give for one genome.
+pub(crate) struct Naming {
+    /// Founder accession at each level it joined; empty from `founds_at` on.
+    pub(crate) founders: [String; 8],
+    /// One level for each level it joined, coarse to fine.
+    pub(crate) levels: Vec<RecordLevel>,
+    /// Founder rows compared, each once, in the order first compared.
+    pub(crate) compared: Vec<(usize, FilteredComparison)>,
+    /// The level (index into [`LADDER`]) where no candidate passes, if any.
+    pub(crate) founds_at: Option<usize>,
+}
+
+/// Steps 2 and 3 of the leader rule (SPEC 7.3) for genome `g` against the
+/// founders in `state`, from t250 down, up to the first level where no
+/// candidate passes. It does not change `state`: `build` adds the founder row,
+/// `assign` never does (spec issue 57, rule 10). Founder profiles are read
+/// into `cache` with `load` the first time they are needed.
+pub(crate) fn name_one(
+    state: &State,
+    g: &Profile,
+    cache: &mut HashMap<String, Profile>,
+    load: &dyn Fn(&str) -> Result<Profile, NameError>,
+    spec_version: &str,
+    params: &FilterParams,
+    threads: usize,
+) -> Result<Naming, NameError> {
+    let mut founders: [String; 8] = Default::default();
+    let mut levels: Vec<RecordLevel> = Vec::with_capacity(LADDER.len());
+    let mut compared: Vec<(usize, FilteredComparison)> = Vec::new();
+    let mut done: HashMap<usize, FilteredComparison> = HashMap::new();
+    for (level, &t) in LADDER.iter().enumerate() {
+        let key = State::parent_key(level, &founders);
+        let candidates: Vec<usize> = state.by_parent.get(&key).cloned().unwrap_or_default();
+        // Candidates are taken in order and the first that passes is chosen.
+        // Distances run `threads` at a time; the choice still runs in order, so
+        // the thread count cannot change the result.
+        let mut chosen = None;
+        'scan: for batch in candidates.chunks(threads.max(1)) {
+            for &r in batch {
+                let row = &state.rows[r];
+                if !cache.contains_key(&row.accession) {
+                    let p = load_checked(load, &row.accession, &row.profile_hash, spec_version)?;
+                    cache.insert(row.accession.clone(), p);
+                }
+            }
+            let todo: Vec<usize> = batch
+                .iter()
+                .copied()
+                .filter(|r| !done.contains_key(r))
+                .collect();
+            let results = compare_all(g, &todo, state, cache, params)?;
+            done.extend(todo.into_iter().zip(results));
+            for &r in batch {
+                let c = done[&r];
+                if !compared.iter().any(|(x, _)| *x == r) {
+                    compared.push((r, c));
+                }
+                let fp = &cache[&state.rows[r].accession];
+                if passes(&c, t, g.sites().len(), fp.sites().len()) {
+                    chosen = Some((r, c));
+                    break 'scan;
+                }
+            }
+        }
+        match chosen {
+            Some((r, c)) => {
+                founders[level] = state.rows[r].accession.clone();
+                levels.push(RecordLevel {
+                    t,
+                    founder: state.rows[r].accession.clone(),
+                    founder_profile_hash: state.rows[r].profile_hash.clone(),
+                    comparison: c,
+                });
+            }
+            None => {
+                return Ok(Naming {
+                    founders,
+                    levels,
+                    compared,
+                    founds_at: Some(level),
+                })
+            }
+        }
+    }
+    Ok(Naming {
+        founders,
+        levels,
+        compared,
+        founds_at: None,
+    })
+}
+
+/// The 3 nearest founders compared while naming (Ant, 2026-12-09), by
+/// filtered d, then order (row index follows the order key).
+pub(crate) fn anchors(
+    state: &State,
+    mut compared: Vec<(usize, FilteredComparison)>,
+) -> Vec<Anchor> {
+    compared.sort_by_key(|(r, c)| (c.filtered.d, *r));
+    compared
+        .iter()
+        .take(ANCHORS)
+        .map(|(r, c)| Anchor {
+            accession: state.rows[*r].accession.clone(),
+            profile_hash: state.rows[*r].profile_hash.clone(),
+            comparison: *c,
+        })
+        .collect()
 }
 
 /// Filtered distances from `g` to the founder rows `todo`, one thread each, in

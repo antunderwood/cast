@@ -376,9 +376,29 @@ A label MAY be cut at any level: `SAL1-L12045:33012.91233` is a t10 cluster. A l
 free text such as `(Enteritidis)`. Matching MUST NOT use it.
 
 Where a private isolate would found a cluster, the label ends with a provisional part
-`P-<LABCODE>-<counter>`, for example `SAL1-L12045:33012.P-LABX-7`. Provisional parts do not
-converge between labs. After deposit, the provisional name stays as a synonym of the
-public label.
+`P-<LABCODE>-<counter>-<hash>`, for example `SAL1-L12045:33012.P-LABX-7-3f7b`. `<hash>`
+is the first 4 hex digits of the isolate's profile hash (Ant, 2026-12-09). Nobody
+issues lab codes, so two labs can pick the same code, and a counter can be restored
+from an old backup. The tag stops two different isolates from getting one label in
+both cases, unless their hashes share the first 4 digits (1 in 65,536 for two
+isolates). Provisional parts do not converge between labs. After deposit, the
+provisional name stays as a synonym of the public label.
+
+The label keeps the numbers of the levels the isolate joined and has no finer
+levels. Where it would found at t50 or coarser, there is no `L` number, and the
+provisional part follows the species code and major version: `SAL1-P-LABX-7-3f7b`.
+The record holds its t250 and t100 founders, where it has them. (Ant, 2026-12-09;
+record 0013.)
+
+`LABCODE` is 1 or more ASCII letters or digits, so the `-` separators stay
+unambiguous. The counter is a text file kept by the lab, holding the next
+number (1 or more). `cast name assign` holds the lock file `<counter>.lock` from
+the read of the counter to the write of the records, and refuses to start while
+that file exists. It takes one number for each isolate that needs a provisional
+part, in the order the profiles are given, and writes the counter back before the
+records, so a failed run can skip numbers but never gives one twice. A missing
+counter file is refused, not taken as 1. Without a lab code and counter, an
+isolate that needs a provisional part is refused.
 
 ### 7.6 Snapshots
 
@@ -432,6 +452,11 @@ labels for 12 months.
 - The anchors are the founders compared while naming, not the nearest founders.
   A later founder nearer than the chosen one is not compared, so it is not an
   anchor. This makes 7.7 exclude less often. It does not make an exclusion wrong.
+- A private isolate whose nearest anchor is `r` SNPs away can be surely excluded
+  only above `t + 2r` (7.7). Where its provisional part is at t50 or coarser
+  because no founder compared is within 50 SNPs, `r` is above 50, so it cannot
+  be surely excluded at outbreak levels (t25 and finer). (A failed 90% rule can
+  also give a provisional part there, with a small `r`.)
 - A new clone has only coarse levels until a genome of it becomes eligible.
 - The snapshot list is a small shared object. Someone must publish it. Anyone can
   check it.
