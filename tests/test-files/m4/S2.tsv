@@ -1,0 +1,11 @@
+#cast_snapshot	1
+#spec_version	cast:1-dev.1
+#species	TST
+#snapshot_id	S2
+#cutoff_date	2021-01-31
+accession	first_public_date	profile_hash	read_platform
+TEST_F.1	2019-06-01	c98743508fc810aee6177a486bf0217d74a3d54d4ee0b6d0213dfa6c376dacf8	illumina
+TEST_G.1	2019-07-01	327b3e3f47cb5c9a6d7f44b5f810e542d21c754530e35d28a749a2d7a77a70d1	illumina
+TEST_H.1	2019-08-01	395e6255372591d4663358a96246b19df0c6efa2fea586a12b804542c7ba5ee5	illumina
+TEST_I.1	2019-08-01	395e6255372591d4663358a96246b19df0c6efa2fea586a12b804542c7ba5ee5	illumina
+TEST_J.1	2019-09-01	136c6b9a8f4ab4136a0a2a5286f9ae28e917ab683f170ef6a9107327cb8b61bb	illumina

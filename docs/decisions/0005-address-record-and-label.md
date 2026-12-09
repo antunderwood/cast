@@ -23,9 +23,9 @@ Ant requires a label that a person can share by phone or at a conference, in SNP
 
 Each isolate has two published forms.
 
-The **record** carries: the label; the spec version; the snapshot ID; for each level, the founder accession, d (filtered and unfiltered) and n; and a dated anchor block with the accession, d and n for the 3 nearest eligible public genomes.
+The **record** carries: the label; the spec version; the snapshot ID; for each level, the founder accession, d (filtered and unfiltered) and n; and a dated anchor block with the accession, d and n for the 3 nearest eligible public genomes. (Changed by Ant, 2026-12-09, spec issue 57: the 3 nearest founders compared while naming; record 0013.)
 
-The **label** has the form `SAL1-L12045:3.1.1.2.1`. `SAL` is the species code from a fixed table in the spec. `1` is the spec major version. `L12045` is the t50 founder, numbered in date order across the species. The suffix gives t25, t10, t5, t2 and t0, each numbered in date order inside its parent. A lab may add a serovar or other tag as free text, for example `(Enteritidis)`; matching does not use it. A label may be cut at any level. Integers are frozen by a monthly snapshot: a published list of eligible accessions up to a cut-off date, which anyone can recompute from INSDC.
+The **label** has the form `SAL1-L12045:3.1.1.2.1`. `SAL` is the species code from a fixed table in the spec. `1` is the spec major version. `L12045` is the t50 founder, numbered in date order across the species. The suffix gives t25, t10, t5, t2 and t0, each numbered in date order inside its parent. (Changed by Ant, 2026-12-09: each level is numbered across the whole species, SnapperDB style, for example `SAL1-L12045:33012.91233.140022.201113.320998`; SPEC 7.5.) A lab may add a serovar or other tag as free text, for example `(Enteritidis)`; matching does not use it. A label may be cut at any level. Integers are frozen by a monthly snapshot: a published list of eligible accessions up to a cut-off date, which anyone can recompute from INSDC.
 
 Where a private isolate would found a cluster, its label ends with a provisional part `P-<LABCODE>-<counter>`, for example `SAL1-L12045:3.P-LABX-7`. After deposit, the provisional name stays as a synonym of the public label.
 
@@ -36,5 +36,5 @@ When the spec major version changes, the new version publishes an old-to-new lab
 - Labels are short and ordered like SnapperDB addresses, and each lab computes the same label from the same snapshot.
 - The snapshot list is a small shared object. Someone must publish it monthly; anyone can verify it.
 - Lineage numbers can be large in diverse species (not measured).
-- The anchor block changes as public data grow, so it carries a date and is not part of the label.
+- The anchor block changes as public data grow, so it carries a date and is not part of the label. (Since 2026-12-09 the anchors are founders compared while naming, so they do not change; the snapshot ID dates them. Record 0013.)
 - Tests: label stable across snapshots for all already numbered founders; snapshot numbering recomputed from INSDC matches the published list; behaviour when INSDC records change after a snapshot.

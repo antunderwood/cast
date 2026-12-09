@@ -85,6 +85,46 @@ enum Command {
         #[arg(required = true, num_args = 2..)]
         sketches: Vec<PathBuf>,
     },
+    /// Hierarchical labels (SPEC 7): founder tables and records.
+    #[command(subcommand)]
+    Name(NameCommand),
+}
+
+#[derive(Subcommand)]
+enum NameCommand {
+    /// Name every genome of a sequence of snapshots under the leader rule (SPEC 7.3).
+    ///
+    /// Genomes are taken in order of snapshot, then INSDC first-public date, then
+    /// accession. At each level (250, 100, 50, 25, 10, 5, 2, 0 SNPs) a genome
+    /// joins the earliest founder within t SNPs (filtered d) inside its cluster at
+    /// the next coarser level, if they share at least 90% of the smaller profile's
+    /// sites; otherwise it founds a cluster there and at every finer level. Writes
+    /// the founder table and one record (JSON line) per genome of the given
+    /// snapshots. With --previous, the table grows and no earlier record changes.
+    Build {
+        /// Species code (SPEC 7.5), for example SAL.
+        #[arg(long)]
+        species: String,
+        /// Snapshot lists (record 0013), in their published order.
+        #[arg(long, required = true, num_args = 1..)]
+        snapshots: Vec<PathBuf>,
+        /// Founder table of the earlier snapshots, to add the new ones to it.
+        #[arg(long)]
+        previous: Option<PathBuf>,
+        /// Folder of profiles named <accession>.castp, for every genome of the
+        /// snapshots and every founder of --previous.
+        #[arg(long)]
+        profiles: PathBuf,
+        /// Output founder table.
+        #[arg(short, long)]
+        output: PathBuf,
+        /// Output records, one JSON object per line.
+        #[arg(long)]
+        records: PathBuf,
+        /// Threads for the distances. The output is the same for every count.
+        #[arg(long, default_value_t = 1, value_parser = clap::value_parser!(u16).range(1..))]
+        threads: u16,
+    },
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
@@ -259,6 +299,61 @@ fn run() -> Result<()> {
                     )?;
                 }
             }
+        }
+        Command::Name(NameCommand::Build {
+            species,
+            snapshots,
+            previous,
+            profiles,
+            output,
+            records,
+            threads,
+        }) => {
+            let lists = snapshots
+                .iter()
+                .map(|p| cast::name::read_snapshot(p))
+                .collect::<Result<Vec<_>, _>>()?;
+            let previous = previous
+                .map(|p| cast::name::read_founder_table(&p))
+                .transpose()?;
+            // Fail before hours of work: every profile file must exist, and the
+            // output folders too. Hashes are checked when each profile is read.
+            let accessions = previous
+                .iter()
+                .flat_map(|t| t.rows.iter().map(|r| r.accession.as_str()))
+                .chain(
+                    lists
+                        .iter()
+                        .flat_map(|l| l.genomes.iter().map(|g| g.accession.as_str())),
+                );
+            for acc in accessions {
+                let p = profiles.join(format!("{acc}.castp"));
+                if !p.is_file() {
+                    anyhow::bail!("{acc}: no profile file {}", p.display());
+                }
+            }
+            for o in [&output, &records] {
+                let dir = o.parent().filter(|d| !d.as_os_str().is_empty());
+                if dir.is_some_and(|d| !d.is_dir()) {
+                    anyhow::bail!("{}: output folder does not exist", o.display());
+                }
+            }
+            let load = |acc: &str| {
+                cast::read_profile(&profiles.join(format!("{acc}.castp"))).map_err(|source| {
+                    cast::name::NameError::Profile {
+                        accession: acc.to_string(),
+                        source,
+                    }
+                })
+            };
+            let (table, recs) =
+                cast::name::build(&species, previous, &lists, &load, threads as usize)?;
+            // Records first: the table is the state a later run builds on, so it
+            // is written only when the records are on disk.
+            cast::name::write_records(&records, &recs)?;
+            cast::name::write_founder_table(&output, &table)?;
+            writeln!(out, "genomes\t{}", recs.len())?;
+            writeln!(out, "founders\t{}", table.rows.len())?;
         }
     }
     out.flush()?;
