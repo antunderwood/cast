@@ -125,6 +125,51 @@ enum NameCommand {
         #[arg(long, default_value_t = 1, value_parser = clap::value_parser!(u16).range(1..))]
         threads: u16,
     },
+    /// Label private isolates against a founder table (SPEC 7.3 steps 2 and 3).
+    ///
+    /// Each profile is named against the founders of the table only, with the
+    /// leader rule of `cast name build`. A private isolate never founds a
+    /// cluster and never changes the table. Where it would found one, its label
+    /// ends with a provisional part P-<LABCODE>-<counter>-<hash> (SPEC 7.5): the
+    /// counter is taken from --counter in the order the profiles are given, and
+    /// <hash> is the first 4 hex digits of the profile hash. Without
+    /// --lab and --counter, an isolate that needs a provisional part is refused
+    /// and nothing is written. Writes one record (JSON line) per profile, in
+    /// the order given; its accession is the profile file stem.
+    Assign {
+        /// Founder table (record 0013), for example the latest published one.
+        #[arg(long)]
+        table: PathBuf,
+        /// Folder of the founders' profiles, named <accession>.castp.
+        #[arg(long)]
+        founders: PathBuf,
+        /// Lab code for provisional parts: ASCII letters and digits.
+        #[arg(long, requires = "counter")]
+        lab: Option<String>,
+        /// Counter file kept by the lab: one line with the next number (1 or
+        /// more). Read, used and written back with the next unused number.
+        /// <counter>.lock is held for the run; a second run refuses meanwhile.
+        #[arg(long, requires = "lab")]
+        counter: Option<PathBuf>,
+        /// Read platform written into the records (not checked). Without it the
+        /// records hold null.
+        #[arg(long)]
+        read_platform: Option<String>,
+        /// The isolates have ONT reads only: each record carries the flag
+        /// ont-only (SPEC 7.2), because ONT consensus errors that pass the mask
+        /// enter d.
+        #[arg(long)]
+        ont_only: bool,
+        /// Output records, one JSON object per line.
+        #[arg(short, long)]
+        output: PathBuf,
+        /// Threads for the distances. The output is the same for every count.
+        #[arg(long, default_value_t = 1, value_parser = clap::value_parser!(u16).range(1..))]
+        threads: u16,
+        /// Profiles of the private isolates (.castp).
+        #[arg(required = true, num_args = 1..)]
+        profiles: Vec<PathBuf>,
+    },
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
@@ -354,6 +399,30 @@ fn run() -> Result<()> {
             cast::name::write_founder_table(&output, &table)?;
             writeln!(out, "genomes\t{}", recs.len())?;
             writeln!(out, "founders\t{}", table.rows.len())?;
+        }
+        Command::Name(NameCommand::Assign {
+            table,
+            founders,
+            lab,
+            counter,
+            read_platform,
+            ont_only,
+            output,
+            threads,
+            profiles,
+        }) => {
+            let summary = cast::name_assign::run(&cast::name_assign::Options {
+                table: &table,
+                founders: &founders,
+                profiles: &profiles,
+                provisional: lab.as_deref().zip(counter.as_deref()),
+                read_platform: read_platform.as_deref(),
+                ont_only,
+                output: &output,
+                threads: threads as usize,
+            })?;
+            writeln!(out, "isolates\t{}", summary.isolates)?;
+            writeln!(out, "provisional\t{}", summary.provisional)?;
         }
     }
     out.flush()?;

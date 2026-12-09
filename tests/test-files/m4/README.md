@@ -1,6 +1,8 @@
-# Milestone 4 test files: hand-built naming case (issue 58)
+# Milestone 4 test files: hand-built naming case (issues 58 and 60)
 
-These 10 genomes and 2 snapshot lists are the input of `tests/feedback_m4.rs`. The
+These 10 genomes and 2 snapshot lists are the input of `tests/feedback_m4.rs`.
+The 7 private isolates `PRIV_K` to `PRIV_R` are the input of
+`tests/assign_m4.rs` (issue 60, section "Private isolates" below). The
 founder table and the labels below are worked out by hand from the distances that
 the construction fixes. The code does not make them.
 
@@ -205,3 +207,178 @@ for H or I: C comes first at t2 and passes.
 
 `tests/feedback_m4.rs` also gives the rows of each snapshot list in reverse order
 (I before H, D before C) and checks that the output does not change.
+
+## Private isolates (issue 60)
+
+`PRIV_K`, `PRIV_L`, `PRIV_M`, `PRIV_N`, `PRIV_O`, `PRIV_Q` and `PRIV_R` are
+private isolates: they are in no snapshot list, so `cast name assign` names them
+against the founder table of S1 and S2 (the table above). Their accession in the
+record is the profile file stem (`PRIV_K` for `PRIV_K.castp`). They are made by
+the same script. They take no draws from the generator of the public genomes, so
+the 10 public genomes keep their bytes (checked with `sha256sum` before and after
+each change of the script). R takes its own region from a second generator (seed
+20261210).
+
+| Isolate | Construction | Number of slots |
+| --- | --- | --- |
+| K | the same sequence as D (C plus D's 4 slots) | 34 |
+| L | C plus 8 slots that no public genome has | 38 |
+| M | 55 slots that no public genome has (from F's half of the pool, not F's) | 55 |
+| N | 40 slots that no public genome or other isolate has (from C's half of the pool) | 40 |
+| O | C plus 1 slot that no public genome or other isolate has | 31 |
+| Q | C plus J's 3 slots and J's dense block of 20 substitutions | 33 |
+| R | A, with bases 50,000 to 56,999 replaced by 7,000 other random bases | 0 |
+
+Distances from the slot sets (symmetric difference), and `n = 59,970 - 30 x d`
+for each pair of slot sets only:
+
+| Pair | d | n |
+| --- | --- | --- |
+| K-A | 34 | 58,950 |
+| K-C | 4 | 59,850 |
+| K-D | 0 | 59,970 |
+| L-A | 38 | 58,830 |
+| L-C | 8 | 59,730 |
+| M-A | 55 | 58,320 |
+| M-F | 115 (60 + 55, disjoint) | 56,520 |
+| N-A | 40 | 58,770 |
+| N-C | 70 (30 + 40, disjoint) | 57,870 |
+| N-G | 85 (45 + 40, disjoint) | 57,420 |
+| O-A | 31 | 59,040 |
+| O-C | 1 | 59,940 |
+| O-H | 2 (H's slot and O's slot) | 59,910 |
+
+Every `n` above is above 53,973, so the 90% rule passes for every pair in this
+table. The substitutions are spread out, so filtered `d` equals `d`
+(`tests/assign_m4.rs` checks this with `cast dist`).
+
+Q and R are not plain slot sets:
+
+| Pair | filtered d | d | n | Why |
+| --- | --- | --- | --- | --- |
+| Q-A | 33 | 53 | about 58,600 | C's 30 slots, J's 3 slots, the block of 20; F1 removes the block, as for J against A |
+| Q-C | 3 | 23 | about 59,500 | the same differences as J against A (3 slots and the block), so the same as A-J |
+| Q-D | 7 | 27 | about 59,400 | D's 4 slots and J's 3; F1 removes the block |
+| R-A | 0 | 0 | about 52,940, below 53,973 | 7,000 bases differ, about 7,030 windows lost; no slot |
+| R-B | 400 | 400 | far below 53,973 | B's slots, all below 48,000 |
+| R-E | 0 | 0 | about 50,940, below 53,973 | outside 50,000 to 58,999 both equal A; inside, both are random and differ |
+
+The `n` values for Q and R are estimates by hand. Only their side of 53,973
+matters here, and each is more than 1,000 sites from it. The test checks Q's
+`d` and filtered `d` and R's `d` and its 90% rule failure with `cast dist`.
+
+### Leader rule by hand, steps 2 and 3 only
+
+The candidates come from the founder table: t250 founders A, B, E; t100 founders
+in A's t250 cluster: A; t50 founders in A's t100 cluster: A, F; t25 founders in
+A's t50 cluster: A, C, G; t10 and t5 founders in C's cluster above: C; t2
+founders in C's t5 cluster: C, D; t0 founders in C's t2 cluster: C, H; t0
+founders in D's t2 cluster: D.
+
+| Isolate | 250 | 100 | 50 | 25 | 10 | 5 | 2 | 0 | Would found at |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| K | A (34) | A | A (34) | C (4): A fails (34) | C | C (4) | D (0): C fails (4 > 2) | D (0) | nowhere |
+| L | A (38) | A | A (38) | C (8): A fails (38) | C (8) | none: C fails (8 > 5) | | | 5 |
+| M | A (55) | A (55) | none: A fails (55), F fails (115) | | | | | | 50 |
+| N | A (40) | A | A (40) | none: A (40), C (70), G (85) fail | | | | | 25 |
+| O | A (31) | A | A (31) | C (1): A fails (31) | C | C | C (1) | none: C (1) and H (2) fail | 0 |
+| Q | A (33) | A | A (33) | C (3): A fails (33) | C (3) | C (3) | none: C (3) and D (7) fail | | 2 |
+| R | none: A (d 0) and E (d 0) fail the 90% rule, B fails both (400) | | | | | | | | 250 |
+
+K joins an existing t0 cluster (D's), past an earlier candidate at t2 (C). L
+would found at t5, inside C's t10 cluster. M would found at t50, inside A's t100
+cluster. N would found at t25: it has the longest label that still has an `L`
+number and no other. O would found at t0: it keeps the numbers of every other
+level, the longest label a provisional part can follow. R fails the 90% rule
+only: its `d` to A and to E is 0.
+
+Q is the private case where the filter decides the label. With `d` before the
+filter, Q would pass C at t25 (23), fail C at t10 (23 > 10), and would found at
+t10, with label `TST1-L1:3.P-LABX-5-f8f1`. With filtered `d`, it founds at t2.
+The test thus fails if `assign` uses `d` before the filter.
+
+### Labels by hand
+
+A private isolate never founds a cluster and never adds a row to the founder
+table (spec issue 57, rule 10). Where it would found, its label keeps the
+numbers of the levels it joined and ends with `P-<LABCODE>-<counter>-<hash>`.
+`<hash>` is the first 4 hex digits of the isolate's profile hash (Ant,
+2026-12-09): lab codes are not issued, so two labs can pick one code, and a
+counter can be restored from an old backup; the tag keeps two different
+isolates from getting one label. Where it would found at t50 or coarser, the
+label has no `L` number, so the provisional part follows the species code and
+version directly (SPEC 7.5): `TST1-P-LABX-2-6e4c`. The record holds its t250
+and t100 founders.
+
+The hash tag is the one value in this section that is not worked out by hand:
+it is the `profile_hash` line that `cast profile` prints, for example
+
+```
+cast profile tests/test-files/m4/PRIV_L.fa.gz -o /tmp/PRIV_L.castp | grep profile_hash
+```
+
+| Isolate | profile hash, first 4 hex digits |
+| --- | --- |
+| L | `78e7` |
+| M | `6e4c` |
+| N | `f934` |
+| O | `7f79` |
+| Q | `f8f1` |
+| R | `7831` |
+
+The isolates are given in the order K, L, M, N, O, Q, R with `--lab LABX` and a
+counter file that holds `1`. K needs no provisional part. L takes 1, M 2, N 3,
+O 4, Q 5 and R 6. The counter file then holds `7`.
+
+| Isolate | Founders t50 to t0 | Label |
+| --- | --- | --- |
+| K | A C C C D D | `TST1-L1:3.3.3.4.4` (the same as D) |
+| L | A C C, then would found | `TST1-L1:3.3.P-LABX-1-78e7` |
+| M | would found at t50 | `TST1-P-LABX-2-6e4c` |
+| N | A, then would found | `TST1-L1:P-LABX-3-f934` |
+| O | A C C C C, then would found | `TST1-L1:3.3.3.3.P-LABX-4-7f79` |
+| Q | A C C C, then would found | `TST1-L1:3.3.3.P-LABX-5-f8f1` |
+| R | would found at t250 | `TST1-P-LABX-6-7831` |
+
+The numbers come from the table "Labels by hand" above: A is t50 founder 1; C is
+founder 3 at t25, t10, t5 and t2; D is founder 4 at t2 and t0.
+
+### Anchors by hand
+
+| Isolate | Founders compared | Anchors (filtered d) |
+| --- | --- | --- |
+| K | A, C, D | D (0), C (4), A (34) |
+| L | A, C | C (8), A (38) |
+| M | A, F | A (55), F (115) |
+| N | A, C, G | A (40), C (70), G (85) |
+| O | A, C, H | C (1), H (2), A (31) |
+| Q | A, C, D | C (3), D (7), A (33) |
+| R | A, B, E | A (0), E (0), B (400) |
+
+B and E are compared only for R: for every other isolate A comes first at
+t250 and passes. R's anchors A and E tie at 0 and keep the order of step 1.
+
+### A public genome named by `assign` (oracle)
+
+`assign` and `build` share the leader rule. I is a public genome that founds
+nowhere. `tests/assign_m4.rs` builds a table from S1 and a copy of S2 without I
+and J (the founders before I), names `TEST_I.1.castp` with `assign`, and checks
+that the label, the levels and the anchors equal I's record from `build`. Only
+the keys that mark a private record (`private`, `provisional_at`, `flags`), the
+first-public date and the mask statement may differ. J comes after I, so it is
+not in that table, as it was not when `build` named I.
+
+### ONT-only isolates (SPEC 7.2)
+
+With `--ont-only`, every record of the run carries `"flags":["ont-only"]` after
+`read_platform`. Without it, a private record carries `"flags":[]`. Records made
+by `cast name build` have no `flags` key.
+
+### Late start (spec issue 57, rule 4)
+
+A lab that holds only the founder table built from S1 and then S2 (`--previous`),
+and the profiles of the 9 founders (not I), gives the private isolates the same
+records as a lab that built the table in one run over S1 and S2 and holds every
+profile. This shows that a lab needs only the table and the founder profiles.
+That the table built in two runs equals the table of one run is shown by
+`tests/feedback_m4.rs`.

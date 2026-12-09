@@ -1,0 +1,418 @@
+//! Labels for private isolates against a published founder table (`cast name
+//! assign`; docs/SPEC.md 7.3 and 7.5, decision records 0005 and 0013, spec
+//! issue 57 rules 4 and 10).
+//!
+//! A private isolate follows steps 2 and 3 of the leader rule against the
+//! founders of the table, with the same code as `cast name build`
+//! ([`crate::name`]). It never founds a cluster and never adds a row to the
+//! table. Where it would found one, its label ends with a provisional part
+//! `P-<LABCODE>-<counter>-<hash>`, and has no finer levels. `<hash>` is the
+//! first 4 hex digits of the isolate's profile hash. The counter is kept by the
+//! lab in a text file. Provisional parts do not converge between labs.
+//!
+//! [`run`] is the whole command: it reads and checks the inputs, takes the
+//! counter lock, names the isolates and writes the counter and the records.
+
+use crate::name::{
+    anchors, check_species, is_token, name_one, read_founder_table, spec_major, write_atomic,
+    write_records, FounderTable, NameError, Naming, PrivateMark, Record, State, LADDER, T50,
+};
+use crate::profile::Profile;
+use crate::recomb::FilterParams;
+use std::collections::{HashMap, HashSet};
+use std::fmt::Write as _;
+use std::path::{Path, PathBuf};
+
+/// Mask statement written into every record made by `assign` (SPEC 7.2).
+pub const PRIVATE_MASK_STATEMENT: &str =
+    "private isolate: the per-base mask (SPEC 7.2) is the lab's to apply; not checked by cast";
+
+/// Hex digits of the profile hash at the end of a provisional part (SPEC 7.5).
+const HASH_TAG: usize = 4;
+
+/// The inputs of one `cast name assign` run.
+pub struct Options<'a> {
+    /// Founder table (record 0013).
+    pub table: &'a Path,
+    /// Folder of the founders' profiles, `<accession>.castp`.
+    pub founders: &'a Path,
+    /// Profiles of the private isolates; the file stem names the isolate.
+    pub profiles: &'a [PathBuf],
+    /// Lab code and counter file for provisional parts (both or neither).
+    pub provisional: Option<(&'a str, &'a Path)>,
+    /// Read platform for the records, or `None` (written as null).
+    pub read_platform: Option<&'a str>,
+    /// The isolates have ONT reads only (SPEC 7.2): the records carry `ont-only`.
+    pub ont_only: bool,
+    /// Output records, JSON lines.
+    pub output: &'a Path,
+    pub threads: usize,
+}
+
+/// What a run did.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Summary {
+    /// Records written.
+    pub isolates: usize,
+    /// Counter values used for provisional parts.
+    pub provisional: u64,
+}
+
+/// One private isolate: its name (the profile file stem) and its profile.
+struct Isolate {
+    name: String,
+    profile: Profile,
+}
+
+/// Where provisional parts come from: the lab code and the next counter value.
+struct Provisional<'a> {
+    lab: &'a str,
+    counter: &'a Path,
+    next: u64,
+}
+
+/// Check a lab code: 1 or more ASCII letters or digits. A `-` would make the
+/// provisional part `P-<LABCODE>-<counter>-<hash>` ambiguous.
+fn check_lab_code(lab: &str) -> Result<(), NameError> {
+    if !lab.is_empty() && lab.bytes().all(|b| b.is_ascii_alphanumeric()) {
+        Ok(())
+    } else {
+        Err(NameError::LabCode(lab.to_string()))
+    }
+}
+
+/// Check a founder table before naming against it: its species code is known
+/// and its spec version is this one. `read_founder_table` has checked the
+/// ladder. Labels are checked against the founder columns by
+/// `State::from_table`.
+fn check_table(table: &FounderTable) -> Result<(), NameError> {
+    check_species(&table.species)?;
+    if table.spec_version != crate::SPEC_VERSION {
+        return Err(NameError::SpecVersion {
+            what: "founder table".into(),
+            found: table.spec_version.clone(),
+            expected: crate::SPEC_VERSION.into(),
+        });
+    }
+    Ok(())
+}
+
+/// Read a counter file: one integer, 1 or more, optionally followed by `\n`.
+/// A missing file is refused rather than taken as 1, so that a lost file can
+/// never hand out a number twice.
+fn read_counter(path: &Path) -> Result<u64, NameError> {
+    let bad = |reason: String| NameError::Counter {
+        path: path.to_path_buf(),
+        reason,
+    };
+    let text = std::fs::read_to_string(path).map_err(|e| {
+        bad(format!(
+            "{e}; create it with the next number, for example 1"
+        ))
+    })?;
+    let v = text.strip_suffix('\n').unwrap_or(&text);
+    if v.is_empty() || !v.bytes().all(|b| b.is_ascii_digit()) {
+        return Err(bad(format!("expected one integer, found {v:?}")));
+    }
+    match v.parse::<u64>() {
+        Ok(n) if n >= 1 => Ok(n),
+        _ => Err(bad(format!("expected an integer from 1, found {v:?}"))),
+    }
+}
+
+/// Write the next counter value (atomic).
+fn write_counter(path: &Path, next: u64) -> Result<(), NameError> {
+    write_atomic(path, format!("{next}\n").as_bytes())
+}
+
+/// An exclusive lock on a counter file: `<counter>.lock`, made with
+/// `create_new`, so a second run refuses while the first holds it. Removed when
+/// dropped, on success and on error.
+struct CounterLock {
+    path: PathBuf,
+}
+
+impl CounterLock {
+    fn take(counter: &Path) -> Result<Self, NameError> {
+        let mut name = counter.file_name().unwrap_or_default().to_os_string();
+        name.push(".lock");
+        let path = counter.with_file_name(name);
+        match std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&path)
+        {
+            Ok(_) => Ok(Self { path }),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+                Err(NameError::CounterLocked {
+                    lock: path,
+                    counter: counter.to_path_buf(),
+                })
+            }
+            Err(source) => Err(NameError::Io { path, source }),
+        }
+    }
+}
+
+impl Drop for CounterLock {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.path);
+    }
+}
+
+/// Run `cast name assign` (SPEC 7.3 steps 2 and 3, SPEC 7.5, record 0013).
+///
+/// Every check that needs no distance comes first: the table (species, spec
+/// version, ladder), the lab code, the isolate names (one word, not twice, not
+/// a founder's accession), a profile file for every founder, the output folder
+/// and the spec version of the private profiles. Then, if a counter is given,
+/// it takes `<counter>.lock` for the whole read, name and write span, reads the
+/// counter, names the isolates, writes the counter back and then the records.
+/// The counter is written first: if the records then fail to write, numbers
+/// are skipped, never given twice. Nothing is written if a check fails.
+pub fn run(o: &Options) -> Result<Summary, NameError> {
+    let table = read_founder_table(o.table)?;
+    check_table(&table)?;
+    if let Some((lab, _)) = o.provisional {
+        check_lab_code(lab)?;
+    }
+    let founders: HashSet<&str> = table.rows.iter().map(|r| r.accession.as_str()).collect();
+    let mut names = Vec::with_capacity(o.profiles.len());
+    let mut seen = HashSet::new();
+    for p in o.profiles {
+        let name = p
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .filter(|s| is_token(s))
+            .ok_or_else(|| NameError::IsolateName(p.display().to_string()))?;
+        if !seen.insert(name) {
+            return Err(NameError::IsolateRepeated(name.to_string()));
+        }
+        if founders.contains(name) {
+            return Err(NameError::IsolateIsFounder(name.to_string()));
+        }
+        names.push(name.to_string());
+    }
+    // Fail before any distance: every founder profile file must exist. Hashes
+    // are checked when each is read.
+    for r in &table.rows {
+        let path = o.founders.join(format!("{}.castp", r.accession));
+        if !path.is_file() {
+            return Err(NameError::FounderFile {
+                accession: r.accession.clone(),
+                path,
+            });
+        }
+    }
+    let dir = o.output.parent().filter(|d| !d.as_os_str().is_empty());
+    if dir.is_some_and(|d| !d.is_dir()) {
+        return Err(NameError::OutputFolder {
+            path: o.output.to_path_buf(),
+        });
+    }
+    let mut isolates = Vec::with_capacity(names.len());
+    for (name, p) in names.into_iter().zip(o.profiles) {
+        let profile = crate::read_profile(p).map_err(|source| NameError::Profile {
+            accession: name.clone(),
+            source,
+        })?;
+        // The reader refuses an unknown spec version; this refuses a known one
+        // that is not this build's.
+        if profile.spec_version() != crate::SPEC_VERSION {
+            return Err(NameError::SpecVersion {
+                what: format!("profile of {name}"),
+                found: profile.spec_version().to_string(),
+                expected: crate::SPEC_VERSION.into(),
+            });
+        }
+        isolates.push(Isolate { name, profile });
+    }
+    let load = |acc: &str| {
+        crate::read_profile(&o.founders.join(format!("{acc}.castp"))).map_err(|source| {
+            NameError::Profile {
+                accession: acc.to_string(),
+                source,
+            }
+        })
+    };
+    let Some((lab, counter)) = o.provisional else {
+        let (records, _) = assign(table, &isolates, &load, None, o)?;
+        write_records(o.output, &records)?;
+        return Ok(Summary {
+            isolates: records.len(),
+            provisional: 0,
+        });
+    };
+    let _lock = CounterLock::take(counter)?;
+    let first = read_counter(counter)?;
+    let p = Provisional {
+        lab,
+        counter,
+        next: first,
+    };
+    let (records, next) = assign(table, &isolates, &load, Some(&p), o)?;
+    if next != first {
+        write_counter(counter, next)?;
+    }
+    write_records(o.output, &records)?;
+    Ok(Summary {
+        isolates: records.len(),
+        provisional: next - first,
+    })
+}
+
+/// The label of a private isolate (SPEC 7.5). `joined` is the number of levels
+/// at which it joined a founder; `provisional` is the provisional part where it
+/// would found at level `joined`.
+fn private_label(
+    state: &State,
+    species: &str,
+    spec_version: &str,
+    founders: &[String; 8],
+    joined: usize,
+    provisional: Option<&str>,
+) -> String {
+    let Some(p) = provisional else {
+        return state.label(species, spec_version, founders);
+    };
+    let major = spec_major(spec_version);
+    if joined <= T50 {
+        // It would found at t50 or coarser: no L number (SPEC 7.5; record
+        // 0013). The record holds its t250 and t100 founders.
+        return format!("{species}{major}-{p}");
+    }
+    let number = |level: usize| state.number[&(level, founders[level].clone())];
+    let mut s = format!("{species}{major}-L{}:", number(T50));
+    for level in T50 + 1..joined {
+        write!(s, "{}.", number(level)).unwrap();
+    }
+    s.push_str(p);
+    s
+}
+
+/// Name private isolates against a founder table (SPEC 7.3 steps 2 and 3).
+/// The inputs are checked by [`run`].
+///
+/// `load` reads the profile of a founder by accession; its hash and spec
+/// version are checked against the table. Isolates are named in the order
+/// given, each against the table only: an isolate never founds, so it is never
+/// a candidate for a later one (spec issue 57, rule 10). An isolate that would
+/// found takes the next counter value of `provisional`; without it, the run is
+/// refused. Returns one record per isolate, in the order given, and the next
+/// counter value (the first one if no isolate took one, 0 without a counter).
+fn assign(
+    table: FounderTable,
+    isolates: &[Isolate],
+    load: &dyn Fn(&str) -> Result<Profile, NameError>,
+    provisional: Option<&Provisional>,
+    o: &Options,
+) -> Result<(Vec<Record>, u64), NameError> {
+    let spec_version = crate::SPEC_VERSION.to_string();
+    let species = table.species.clone();
+    let (state, snapshots) = State::from_table(table, &species, &spec_version)?;
+    // The isolate is named against the latest snapshot of the table (SPEC 7.6).
+    let snapshot_id = snapshots.last().cloned().unwrap_or_default();
+    let mut next = provisional.map_or(0, |p| p.next);
+    let mut cache: HashMap<String, Profile> = HashMap::new();
+    let params = FilterParams::default();
+    let mut records = Vec::with_capacity(isolates.len());
+    for i in isolates {
+        let Naming {
+            founders,
+            levels,
+            compared,
+            founds_at,
+        } = name_one(
+            &state,
+            &i.profile,
+            &mut cache,
+            load,
+            &spec_version,
+            &params,
+            o.threads,
+        )?;
+        let hash = i.profile.hash();
+        let part = match (founds_at, provisional) {
+            (None, _) => None,
+            (Some(_), Some(p)) => {
+                let part = format!("P-{}-{}-{}", p.lab, next, &hash[..HASH_TAG]);
+                next = next.checked_add(1).ok_or_else(|| NameError::Counter {
+                    path: p.counter.to_path_buf(),
+                    reason: format!("{next} is the largest value; it cannot be increased"),
+                })?;
+                Some(part)
+            }
+            (Some(level), None) => {
+                return Err(NameError::NeedsProvisional {
+                    isolate: i.name.clone(),
+                    t: LADDER[level],
+                })
+            }
+        };
+        let joined = founds_at.unwrap_or(LADDER.len());
+        let label = private_label(
+            &state,
+            &species,
+            &spec_version,
+            &founders,
+            joined,
+            part.as_deref(),
+        );
+        records.push(Record {
+            spec_version: spec_version.clone(),
+            species: species.clone(),
+            snapshot_id: snapshot_id.clone(),
+            label,
+            accession: i.name.clone(),
+            private: Some(PrivateMark {
+                provisional_at: founds_at.map(|l| LADDER[l]),
+                ont_only: o.ont_only,
+            }),
+            profile_hash: hash,
+            first_public_date: None,
+            read_platform: o.read_platform.map(str::to_string),
+            mask: PRIVATE_MASK_STATEMENT.to_string(),
+            levels,
+            anchors_snapshot_id: snapshot_id.clone(),
+            anchors: anchors(&state, compared),
+        });
+    }
+    Ok((records, next))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn lab_codes() {
+        assert!(check_lab_code("LABX").is_ok());
+        assert!(check_lab_code("ukhsa1").is_ok());
+        assert!(check_lab_code("").is_err());
+        assert!(check_lab_code("LAB-X").is_err());
+        assert!(check_lab_code("LAB X").is_err());
+    }
+
+    #[test]
+    fn counter_file() {
+        let d = std::env::temp_dir().join(format!("cast_counter_{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        let f = d.join("counter");
+        assert!(read_counter(&f).is_err(), "a missing file is refused");
+        for (text, ok) in [
+            ("1\n", Some(1)),
+            ("42", Some(42)),
+            ("0\n", None),
+            ("-1\n", None),
+            ("1 \n", None),
+            ("\n", None),
+            ("1\n2\n", None),
+        ] {
+            std::fs::write(&f, text).unwrap();
+            assert_eq!(read_counter(&f).ok(), ok, "{text:?}");
+        }
+        write_counter(&f, 7).unwrap();
+        assert_eq!(std::fs::read_to_string(&f).unwrap(), "7\n");
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+}
