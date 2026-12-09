@@ -1,0 +1,67 @@
+## Within a version (v1), 5 seeds x 3 = 15 runs, but v1 is the same across rho: use rho=0.03 rows
+N genomes: [3539, 3478, 3471, 3537, 3468]
+TD: t5 false split all 28.9 (25.3 to 35.3); outbreak pairs 28.2 (24.3 to 34.7); false link share 7.9 (5.7 to 10.8); max d same t5 9-10; within-5 split at t10 12.4 (10.1 to 17.1); at t25 9.9 (6.6 to 13.8)
+BU: t5 false split all 21.5 (19.4 to 23.3); outbreak pairs 22.0 (18.5 to 24.0); false link share 10.2 (7.8 to 13.7); max d same t5 10-13; within-5 split at t10 2.8 (1.4 to 4.9); at t25 0.8 (0.1 to 2.1)
+LIN: t5 false split all 8.2 (7.0 to 10.2); outbreak pairs 8.2 (6.8 to 10.5); false link share 18.2 (15.0 to 22.0); max d same t5 13-17; within-5 split at t10 0.1 (0.0 to 0.2); at t25 0.0 (0.0 to 0.0)
+SL: t5 false split all 0.0 (0.0 to 0.0); outbreak pairs 0.0 (0.0 to 0.0); false link share 31.1 (26.7 to 36.6); max d same t5 15-20; within-5 split at t10 0.0 (0.0 to 0.0); at t25 0.0 (0.0 to 0.0)
+SL changed over 10 snapshots: 47.9 (43.7 to 51.7)
+
+## spec change rho=0.01; h=[6, 3, 2, 2, 2, 2, 2, 1]
+  |delta d| at d<=5: mean 0.27, p99 2.0, max 4
+  |delta d| at d<=25: mean 0.43, p99 2.0, max 19
+  |delta d| at d<=100: mean 0.73, p99 3.2, max 32
+  |delta d| at d<=250: mean 1.94, p99 15.6, max 39
+  TD_memoryless: label to t5 changed 19.7 (18.5 to 21.1); t5 cluster itself changed 5.8 (4.4 to 7.3)
+  BU_memoryless: label to t5 changed 15.2 (14.4 to 16.1); t5 cluster itself changed 3.2 (2.5 to 3.8)
+  LIN_memoryless: label to t5 changed 12.6 (9.7 to 21.7); t5 cluster itself changed 2.5 (1.7 to 3.4)
+  SL_memoryless: label to t5 changed 17.3 (14.5 to 20.4); t5 cluster itself changed 2.4 (1.7 to 3.3)
+  TD_typified_h0: label to t5 changed 5.5 (3.5 to 8.2); t5 cluster itself changed 1.5 (1.0 to 2.1)
+  BU_typified_h0: label to t5 changed 4.8 (3.2 to 6.2); t5 cluster itself changed 1.1 (0.8 to 1.5)
+  TD_typified_h: label to t5 changed 0.8 (0.4 to 1.8); t5 cluster itself changed 0.1 (0.0 to 0.5)
+  BU_typified_h: label to t5 changed 0.6 (0.2 to 1.0); t5 cluster itself changed 0.0 (0.0 to 0.0)
+  outbreaks renamed (TD_memoryless): 36.5 (33.8 to 38.8)
+  outbreaks renamed (BU_memoryless): 24.0 (20.0 to 27.5)
+  outbreaks renamed (SL_memoryless): 14.8 (11.2 to 21.2)
+  outbreaks renamed (TD_typified_h): 1.0 (0.0 to 2.5)
+  outbreaks renamed (BU_typified_h): 0.5 (0.0 to 1.2)
+  BU typified kept beyond t: 3.5 (3.2 to 4.0)
+
+## spec change rho=0.03; h=[6, 3, 2, 2, 2, 2, 2, 1]
+  |delta d| at d<=5: mean 0.43, p99 2.0, max 4
+  |delta d| at d<=25: mean 0.72, p99 3.0, max 30
+  |delta d| at d<=100: mean 1.41, p99 17.2, max 51
+  |delta d| at d<=250: mean 4.52, p99 27.6, max 75
+  TD_memoryless: label to t5 changed 38.0 (32.6 to 41.4); t5 cluster itself changed 9.1 (6.9 to 10.2)
+  BU_memoryless: label to t5 changed 31.0 (24.3 to 37.3); t5 cluster itself changed 5.5 (4.3 to 6.3)
+  LIN_memoryless: label to t5 changed 29.6 (18.7 to 34.6); t5 cluster itself changed 4.5 (2.9 to 5.8)
+  SL_memoryless: label to t5 changed 25.7 (19.4 to 32.1); t5 cluster itself changed 3.4 (2.1 to 4.8)
+  TD_typified_h0: label to t5 changed 14.6 (12.1 to 18.3); t5 cluster itself changed 3.1 (2.2 to 4.5)
+  BU_typified_h0: label to t5 changed 13.6 (10.0 to 17.9); t5 cluster itself changed 2.0 (1.6 to 2.7)
+  TD_typified_h: label to t5 changed 5.8 (5.0 to 7.0); t5 cluster itself changed 0.3 (0.1 to 0.8)
+  BU_typified_h: label to t5 changed 5.2 (2.7 to 8.4); t5 cluster itself changed 0.1 (0.0 to 0.1)
+  outbreaks renamed (TD_memoryless): 53.5 (47.5 to 58.8)
+  outbreaks renamed (BU_memoryless): 43.5 (36.2 to 53.8)
+  outbreaks renamed (SL_memoryless): 25.2 (16.2 to 35.0)
+  outbreaks renamed (TD_typified_h): 7.0 (5.0 to 8.8)
+  outbreaks renamed (BU_typified_h): 5.5 (1.2 to 12.5)
+  BU typified kept beyond t: 6.9 (5.7 to 8.7)
+
+## spec change rho=0.08; h=[6, 3, 2, 2, 2, 2, 2, 1]
+  |delta d| at d<=5: mean 0.65, p99 2.8, max 6
+  |delta d| at d<=25: mean 1.11, p99 4.0, max 37
+  |delta d| at d<=100: mean 2.31, p99 23.8, max 103
+  |delta d| at d<=250: mean 8.70, p99 46.6, max 109
+  TD_memoryless: label to t5 changed 48.9 (40.0 to 56.4); t5 cluster itself changed 13.1 (10.2 to 14.2)
+  BU_memoryless: label to t5 changed 40.2 (33.8 to 47.6); t5 cluster itself changed 8.5 (7.8 to 8.9)
+  LIN_memoryless: label to t5 changed 36.8 (32.0 to 44.8); t5 cluster itself changed 7.4 (6.4 to 7.9)
+  SL_memoryless: label to t5 changed 38.5 (29.3 to 47.1); t5 cluster itself changed 5.7 (4.3 to 7.8)
+  TD_typified_h0: label to t5 changed 15.8 (13.4 to 18.0); t5 cluster itself changed 4.1 (3.7 to 4.5)
+  BU_typified_h0: label to t5 changed 15.4 (11.9 to 18.5); t5 cluster itself changed 4.0 (3.5 to 4.5)
+  TD_typified_h: label to t5 changed 8.2 (5.5 to 10.8); t5 cluster itself changed 0.5 (0.3 to 0.7)
+  BU_typified_h: label to t5 changed 7.6 (3.6 to 11.8); t5 cluster itself changed 0.3 (0.1 to 0.8)
+  outbreaks renamed (TD_memoryless): 67.0 (62.5 to 70.0)
+  outbreaks renamed (BU_memoryless): 57.0 (52.5 to 60.0)
+  outbreaks renamed (SL_memoryless): 37.5 (25.0 to 51.2)
+  outbreaks renamed (TD_typified_h): 9.8 (3.8 to 13.8)
+  outbreaks renamed (BU_typified_h): 8.0 (2.5 to 13.8)
+  BU typified kept beyond t: 9.8 (9.1 to 10.6)
