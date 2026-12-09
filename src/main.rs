@@ -95,7 +95,7 @@ enum NameCommand {
     /// Name every genome of a sequence of snapshots under the leader rule (SPEC 7.3).
     ///
     /// Genomes are taken in order of snapshot, then INSDC first-public date, then
-    /// profile hash. At each level (250, 100, 50, 25, 10, 5, 2, 0 SNPs) a genome
+    /// accession. At each level (250, 100, 50, 25, 10, 5, 2, 0 SNPs) a genome
     /// joins the earliest founder within t SNPs (filtered d) inside its cluster at
     /// the next coarser level, if they share at least 90% of the smaller profile's
     /// sites; otherwise it founds a cluster there and at every finer level. Writes
