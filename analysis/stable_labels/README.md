@@ -4,7 +4,8 @@
 - Asked by: Ant ("will names change between specs"; "a holy grail is to have a stable
   label system")
 - Status: research result and proposal. Nothing here changes SPEC 7 or the M4 build.
-  The proposal for spec major versions is record 0014 (proposed).
+  The rule for spec major versions is record 0014 (accepted 2026-12-09; SPEC 7.8 text
+  follows after milestone 4).
   Ant kept the top-down leader rule for M4 and the accession as the last order-key tie
   (2026-12-09, M4 build). The proposals below are for a later spec change.
 - Data: the PHE *S.* Enteritidis outbreak set of the M6 study (146 isolates); 160 public
@@ -541,9 +542,9 @@ version: it stops a coarse boundary from splitting close pairs at t10 and t25.
 Ant chose on 2026-12-09:
 
 1. Labels cross a spec major version by founder-anchored migration with a calibrated
-   band and a release gate, not by the recompute of SPEC 7.8. This is the proposed
-   record `docs/decisions/0014-founder-anchored-migration.md`. SPEC 7.8 stays as it is
-   until a spec change takes up the record.
+   band and a release gate, not by the recompute of SPEC 7.8. This is record
+   `docs/decisions/0014-founder-anchored-migration.md`, accepted on 2026-12-09. SPEC 7.8
+   stays as it is until a spec PR after milestone 4 rewrites it.
 2. Label integers are numbered per level across the species (SnapperDB style), not per
    parent as in record 0005. The M4 build (ticket 58) takes this up.
 3. This study and record 0014 go into the repo on a pull request.

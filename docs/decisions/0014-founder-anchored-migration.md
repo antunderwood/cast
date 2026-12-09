@@ -1,6 +1,6 @@
 # 0014. Carry labels across spec major versions by founder-anchored migration, with a measured band and a release gate
 
-- Status: proposed
+- Status: accepted (Ant, 2026-12-09); SPEC 7.8 text follows after milestone 4
 - Date: 2026-12-09
 - Deciders: Ant
 - Kind: scientific
