@@ -400,6 +400,31 @@ records, so a failed run can skip numbers but never gives one twice. A missing
 counter file is refused, not taken as 1. Without a lab code and counter, an
 isolate that needs a provisional part is refused.
 
+**Spoken form.** For use by phone or in a meeting, a label MAY be read one level at
+a time: species code and spec major version, the level, then the species-wide number
+of the cluster at that level, a `-`, and a Damm check digit (Damm 2004; issue 65).
+Example: `SAL1 t5 140022-4`. Because each level numbers its clusters across the
+species, this names one cluster without the levels above it. Only numbered levels
+(t50, t25, t10, t5, t2, t0) have a spoken form; a provisional part has none. The
+number has no leading zero.
+
+The check digit is computed over the place of the level (t50 = 0, t25 = 1, t10 = 2,
+t5 = 3, t2 = 4, t0 = 5) followed by the digits of the number: for the example, over
+`3140022`. One isolate often has the same number at several levels, so the level
+must be covered: a misheard level then counts as one wrong digit. A reader MUST
+refuse a spoken form whose check digit is wrong, and MUST refuse a spec major version
+other than its own. The Damm digit catches every single wrong digit (level or
+number) and every swap of two neighbouring digits. It does not catch every other
+error: a dropped or added digit, or two wrong digits, can pass. So a spoken form is
+a pointer for a conversation, not proof: before any outbreak decision, the full
+label MUST be checked in writing against the record. The digit does not cover the
+species code, which is checked against the table above.
+
+The check digit is for display only: the founder table and the records hold the
+plain numbers. `cast name assign`, and `cast name build` with `--spoken`, print,
+after their summary lines, one line `spoken<TAB><accession><TAB><spoken form>` for each numbered level
+of each label they give, in record order. `cast name spoken` reads spoken forms.
+
 ### 7.6 Snapshots
 
 Label integers depend on the list of eligible genomes. INSDC changes after the fact,

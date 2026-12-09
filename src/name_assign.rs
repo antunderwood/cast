@@ -50,12 +50,14 @@ pub struct Options<'a> {
 }
 
 /// What a run did.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Summary {
     /// Records written.
     pub isolates: usize,
     /// Counter values used for provisional parts.
     pub provisional: u64,
+    /// (isolate, label) of each record, in the order written.
+    pub labels: Vec<(String, String)>,
 }
 
 /// One private isolate: its name (the profile file stem) and its profile.
@@ -241,6 +243,7 @@ pub fn run(o: &Options) -> Result<Summary, NameError> {
         return Ok(Summary {
             isolates: records.len(),
             provisional: 0,
+            labels: labels_of(&records),
         });
     };
     let _lock = CounterLock::take(counter)?;
@@ -258,7 +261,15 @@ pub fn run(o: &Options) -> Result<Summary, NameError> {
     Ok(Summary {
         isolates: records.len(),
         provisional: next - first,
+        labels: labels_of(&records),
     })
+}
+
+fn labels_of(records: &[Record]) -> Vec<(String, String)> {
+    records
+        .iter()
+        .map(|r| (r.accession.clone(), r.label.clone()))
+        .collect()
 }
 
 /// The label of a private isolate (SPEC 7.5). `joined` is the number of levels
