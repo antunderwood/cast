@@ -98,7 +98,10 @@ order, with no space between tokens:
 spec_version, species, snapshot_id, label, accession, profile_hash,
 first_public_date, read_platform, mask,
 levels: [ {t, founder, founder_profile_hash, d, n, d_filtered, n_filtered,
-           d_per_mb_shared}, ... 8 levels, coarse to fine ],
+           d_per_mb_shared,
+           within_t: [ {accession, profile_hash, founder, d, n,
+                        d_filtered, n_filtered, d_per_mb_shared}, ... ]},
+         ... 8 levels, coarse to fine ],
 anchors_snapshot_id,
 anchors: [ {accession, profile_hash, d, n, d_filtered, n_filtered,
             d_per_mb_shared}, ... at most 3 ]
@@ -112,6 +115,102 @@ founders compared while naming (each candidate up to and including the chosen on
 at each level, or all candidates where the genome founds), by filtered `d`, then
 by order key. `mask` holds a fixed statement: `cast` does not check the mask
 (SPEC 7.2).
+
+`within_t` (issue 64; Ant, 2026-12-09) lists, at each level, every genome
+that comes before this genome in the order key, founder or not, that passes the
+rule of SPEC 7.3 step 3 at `t`: filtered `d <= t`, and `n` before the filter at
+least 90% of the site count of the smaller profile. The genomes are in
+order-key order. Each entry has the keys of an anchor, plus `founder`: the
+founder of the listed genome at that level, which names its cluster. With it,
+the merged view needs no other record to place the link. For `cast name
+build`, the earlier genomes are every genome before this one: those of this
+run, and those of the records of the earlier runs (`--previous-records`). For
+`cast name assign`, they are every public genome of the published records
+(`--records`). Ant first chose earlier founders only, then every earlier genome
+(2026-12-09): with founders only, a pair within `t` whose earlier genome is not
+a founder is not listed, so the merged view can still split it. The founder
+joined is always in the list. A genome is not in its own list. The key comes
+last in each level object, so a record without it has the bytes of the layout
+before issue 64. It changes no label and no founder.
+
+Cost: to fill `within_t`, each new genome is compared with every earlier
+genome of the species, not only with the candidates of the leader rule. Each
+pair is computed once per genome; the comparisons of the leader rule are
+reused. So a build over `N` genomes makes `N(N-1)/2` comparisons between
+genomes. `cast name build` keeps every profile in memory. A record lists up to
+all earlier genomes at each level, so the size of one record grows with `N`,
+and the size of all records together grows with `N^2`. This record gives no
+measured time or size. A sketch (section 6) can shortlist the candidates later.
+Issue 55 measures the search cost.
+
+**Merged view** (`cast name merged`, TSV). It reads a founder table and one or
+more records files, of `cast name build` or `cast name assign`. At each level,
+it joins the cluster of each record's founder with the cluster (`founder`) of
+every genome in its `within_t`, by union-find. A cluster is named by its
+founder. A group is named by its earliest founder in the order key, which is
+the one with the smallest number at that level, so the output does not depend
+on the order of the records or of the files. It merges only and renames
+nothing. With every record given, no pair within `t` that passes the 90% rule
+is in two groups: the later genome of the pair lists the earlier one. This is
+single linkage over the label clusters, so groups can chain. The table is an
+input because the label has no number at t250 and t100. A private record lists
+public genomes only, so the merged view never links two private isolates to
+each other. Header lines, then the column line, then one row per founder per
+level, coarse to fine, then by number:
+
+```
+#cast_merged_view	1
+#spec_version	cast:1-dev.1
+#species	TST
+#snapshots	S1,S2
+t	founder	number	group	group_number
+```
+
+**Chaining report** (Ant, 2026-12-09). With `--groups`, one row per group per
+level (same header lines, magic `#cast_merged_groups	1`), sorted by level, then
+group number:
+
+```
+t	group	group_number	clusters	genomes	longest_chain
+```
+
+`clusters` is the number of label clusters in the group. `genomes` is the
+number of genomes that the records name (as a record or in a list) in the
+group. `longest_chain` is the largest number of joins on a shortest path
+between two clusters of the group, in the graph whose nodes are the clusters
+and whose edges are the joins (0 for a group of one cluster). It counts joins,
+not SNPs: the SNP span of a group is not given. This is the cluster-level
+measure. The genome-level measure (link hops between two genomes) needs a
+search from every genome, which is too costly at t250 on a whole species, so it
+is not given.
+
+With `--joins`, one row per pair of clusters that a link joins (magic
+`#cast_merged_joins	1`), sorted by level, then by the two numbers:
+
+```
+t	cluster_a	number_a	cluster_b	number_b	links	genomes_a	genomes_b	bridge	group	group_number
+```
+
+`links` is the number of distinct pairs of genomes, one in each cluster, that
+a record lists. `genomes_a` and `genomes_b` are the numbers of distinct genomes
+of cluster a and of cluster b in those links. `bridge` is `bridge` if one side
+has exactly one genome, else `-` (Ant, 2026-12-09). One genome can hold two or
+more links, so `links` alone does not show a bridge.
+
+`cast name merged` prints the number of clusters and groups summed over the
+levels, and `listed_without_record`: the number of genomes in a `within_t`
+list that have no record of their own in the records given. If it is above 0,
+the records are not complete, and a pair within `t` can be split.
+
+It skips blank lines, as every reader of records does. It refuses, with the
+file and the line of the record: a record of another spec version or species;
+a public record without exactly the 8 levels of the ladder, in order; a
+private record whose levels are not the levels before `provisional_at` (all 8
+if it is `null`); a record without `within_t` or with an entry without
+`founder`; two records with one accession; a genome named with two profile
+hashes, in two records or against the table (founder or not); a cluster that
+is not a founder of that level in the table; and a genome that the records put
+in two clusters at one level.
 
 **Record of a private isolate** (`cast name assign`, issue 60). The same keys
 in the same order, with these differences:
@@ -134,7 +233,9 @@ in the same order, with these differences:
   checked by `cast`.
 - `levels` holds only the levels at which the isolate joined a founder, coarse
   to fine (8 if `provisional_at` is `null`). The level of the provisional part
-  has no founder, so it has no entry.
+  has no founder, so it has no entry. Thus it has no `within_t` there either: a
+  genome within `t` at the level where the isolate would found is not
+  recorded, and the merged view cannot use the isolate as a bridge there.
 - `snapshot_id` and `anchors_snapshot_id` are the last snapshot of the founder
   table named against.
 
@@ -150,12 +251,18 @@ an `L` number).
 
 `cast name assign` reads the founder table, refuses it if its species code is
 unknown or its spec version or ladder differs from this build's, and checks every
-label against the founder columns. It refuses a private isolate whose name (the
-profile file stem) is the accession of a founder in the table. Before it compares
-anything, it checks that `<founders>/<accession>.castp` exists for every founder
-in the table, and that the output folder exists. It refuses a founder profile
-whose hash or spec version differs from the table when it reads it, and a private
-profile of another spec version. It never writes a founder table (spec issue 57,
+label against the founder columns. It reads the published records of the runs
+that made the table (`--records`, issue 64), which name every public genome.
+It refuses a record of another spec version or species, a private record, a
+record whose snapshot is not in the table, an accession given twice, a founder
+of the table without a record, and a record that differs from its row in the
+table. It refuses a private isolate whose name (the profile file stem) is the
+accession of a founder in the table or of any public genome in the records.
+Before it compares anything, it checks that `<founders>/<accession>.castp`
+exists for every public genome of the records (founders and genomes that found
+nowhere), and that the output folder exists. It refuses a profile whose hash or
+spec version differs from the table or the records when it reads it, and a
+private profile of another spec version. It never writes a founder table (spec issue 57,
 rule 10).
 
 With a counter, `cast name assign` creates `<counter>.lock` (create-new, so it
@@ -169,11 +276,13 @@ overflow check.
 gates or that its profile was made after the per-base mask (SPEC 7.2). These are
 the lab's to apply, and the record says so in `mask`.
 
-`cast name build` reads the previous founder table (optional) and the snapshot
-lists, and checks the spec version and species of each, and that no snapshot ID
-or accession is given twice. Before it compares any genome, it checks that a
-profile file `<profiles>/<accession>.castp` exists for every genome and every
-founder of the previous table, and that the output folders exist. It refuses a
+`cast name build` reads the previous founder table (optional) with the records
+of the earlier runs (`--previous-records`, required with `--previous`; issue
+64), and the snapshot lists. It checks the spec version and species of each,
+the records as `cast name assign` does, and that no snapshot ID or accession is
+given twice. Before it compares any genome, it checks that a profile file
+`<profiles>/<accession>.castp` exists for every genome of the snapshots and of
+the previous records, and that the output folders exist. It refuses a
 profile whose hash or spec version differs from the list when it reads it. It
 writes nothing until all checks pass. It writes the records, then the founder
 table, each to a temporary name that it then renames. A failed run thus never
@@ -192,18 +301,48 @@ and the mask. The snapshot list is the statement that its genomes are eligible.
 - The output does not depend on the row order of the lists or on `--threads`
   (`tests/feedback_m4.rs`).
 - The founder table lists founders only. A genome that founds nowhere is not in
-  it, so a later snapshot that lists that accession again is not refused when the
-  run starts from the table (a full replay refuses it). The check for a repeated
-  accession is thus partial. The records hold every genome.
+  it. Since issue 64, a run that starts from a table also reads the records of
+  the earlier runs, so a later snapshot that lists such an accession again is
+  refused, as in a full replay. But `cast` cannot see a missing record of a
+  genome that founds nowhere: the records given must be complete.
+- Since issue 64, a lab that names private isolates needs the table, all the
+  published records and the profiles of every public genome, not only of the
+  founders (this changes spec issue 57, rule 4).
 - The snapshot list has no index or predecessor field, so `cast name build` cannot
   see a skipped snapshot (spec issue 57, rule 9). The order of the snapshots is the
   order of the command line. Who publishes snapshots, and how a lab knows the full
   sequence, is milestone 5.
-- Issue 64 (Ant, 2026-12-09) will add, for each level, the list of every founder
-  within `t` to the record, so that a merged view through bridges can be built
-  without renaming. That adds keys to the record layout above; it changes no
-  label.
-- `cast name build` keeps the profile of every founder in memory, and drops the
-  profile of a genome that founds nowhere. Almost every genome founds at t0, so
-  this is enough for the test case and the simulated set, but not for a species
-  with tens of thousands of founders. A bounded cache is follow-up work.
+- Issue 64 (Ant, 2026-12-09) added `within_t` to each level of the record, the
+  merged view and its chaining report. The founder table did not change, and
+  the records changed only by the new key. Building costs more distances per
+  genome (see "Cost").
+- On the 160 *S.* Enteritidis assemblies of the stable-labels study, the
+  groups of `cast name merged` equal those of the study code
+  (`founder_bridges`) at every level. This is a consistency check of the code,
+  not a study result. Its records list every earlier genome within `t`, so 0
+  split pairs holds by construction. The script uses the stored pair table,
+  not `cast name build`, because the profiles are not in the repo. It does not
+  apply the 90% `n` rule, so its lists hold more genomes than a build would
+  give, and there are more links. Thus the chaining numbers below overstate
+  the chaining. Per level, the script prints (largest group: clusters and
+  genomes; longest chain over all groups, in joins):
+
+  | t | Largest group: clusters | Largest group: genomes | Longest chain |
+  | --- | --- | --- | --- |
+  | 250 | 2 | 99 | 1 |
+  | 100 | 4 | 58 | 2 |
+  | 50 | 6 | 51 | 3 |
+  | 25 | 4 | 13 | 2 |
+  | 10 | 5 | 39 | 2 |
+  | 5 | 8 | 24 | 3 |
+  | 2 | 2 | 4 | 1 |
+  | 0 | 1 | 2 | 0 |
+
+  "Largest" is the group with the most clusters, then the most genomes.
+  Reproduce with
+  `python3 analysis/stable_labels/merged_view_check.py target/release/cast OUT`
+  after `cargo build --release`.
+- `cast name build` keeps the profile of every genome in memory, because every
+  later genome is compared with it. This is enough for the test case and the
+  simulated set, but not for a species with tens of thousands of genomes. A
+  bounded cache, or a sketch shortlist, is follow-up work (issue 55).

@@ -79,9 +79,12 @@ Exit (issue 57, rules 1 to 4):
    within a spec version (SPEC 7.3).
 3. Incremental equals replay: building snapshot `k` from the founder table of
    `k - 1` gives the same founder table as a replay of snapshots 1 to `k`.
-4. Late start: a lab that holds only the founder table of snapshot `k` and the
-   founders' profiles gives a private isolate the same label as a lab that has run
-   since snapshot 1.
+4. Late start: a lab that holds the founder table of snapshot `k`, all the
+   published records up to snapshot `k` and the profiles of every public genome
+   gives a private isolate the same label and record as a lab that has run since
+   snapshot 1. (Issue 64 changed this rule. Before, the table and the founders'
+   profiles were enough. Now each record lists every earlier genome within `t`,
+   so a lab compares the isolate with every public genome.)
 5. Two labs with the same snapshot sequence agree. A lab refuses to name against a
    snapshot that it does not hold.
 

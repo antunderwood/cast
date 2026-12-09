@@ -208,6 +208,151 @@ for H or I: C comes first at t2 and passes.
 `tests/feedback_m4.rs` also gives the rows of each snapshot list in reverse order
 (I before H, D before C) and checks that the output does not change.
 
+## Genomes within t and the merged view (issue 64)
+
+Worked out by hand from the distances above before the code was written.
+
+**Genomes within t.** At each level, the record lists every genome that comes
+before it in the order (step 1), founder or not, that passes the rule of step
+3: filtered `d <= t` and `n` at least 53,973 (Ant, 2026-12-09). The list is in
+order-key order. The genome itself is not in its own list. Each entry also
+names the founder of the listed genome at that level (its cluster). The label
+does not change.
+
+B is 397 or more from every other genome, and every pair with E fails the 90%
+rule, so B and E are in no list. The other distances, from the slot sets (J's 3
+slots are B's, so they are disjoint from C, D, F, G and H; F1 removes J's block
+in every pair, so filtered `d` is the slot count, with one exception below):
+
+| | A | C | D | F | G | H | I |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| C | 30 | | | | | | |
+| D | 34 | 4 | | | | | |
+| F | 60 | 90 | 94 | | | | |
+| G | 45 | 75 | 79 | 15 | | | |
+| H | 31 | 1 | 5 | 91 | 76 | | |
+| I | 31 | 1 | 5 | 91 | 76 | 0 | |
+| J | 3 | 33 | 37 | 62 | 48 | 34 | 34 |
+
+F-J is 62, not 63. The first hand value was 63; the code gave 62. The cause:
+F has a slot at position 47,220, 980 bases before J's block (48,200 to
+48,580), and F1 removes it with the block. (`cast dist` gives `d` 83 = 60 + 3
++ 20, filtered `d` 62.) No list changes: 62 and 63 are both above 50.
+
+Lists, as genome (filtered d). t100 equals t250 for every genome (no pair is
+between 101 and 250), so t100 is not shown:
+
+| Genome | t250 and t100 | t50 | t25 | t10 | t5 | t2 | t0 |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| A, B, E | | | | | | | |
+| C | A (30) | A (30) | | | | | |
+| D | A (34), C (4) | A (34), C (4) | C (4) | C (4) | C (4) | | |
+| F | A (60), C (90), D (94) | | | | | | |
+| G | A (45), C (75), D (79), F (15) | A (45), F (15) | F (15) | | | | |
+| H | A (31), C (1), D (5), F (91), G (76) | A (31), C (1), D (5) | C (1), D (5) | C (1), D (5) | C (1), D (5) | C (1) | |
+| I | A (31), C (1), D (5), F (91), G (76), H (0) | A (31), C (1), D (5), H (0) | C (1), D (5), H (0) | C (1), D (5), H (0) | C (1), D (5), H (0) | C (1), H (0) | H (0) |
+| J | A (3), C (33), D (37), F (62), G (48), H (34), I (34) | A (3), C (33), D (37), G (48), H (34), I (34) | A (3) | A (3) | A (3) | | |
+
+The founder of each listed genome at each level is in "Leader rule by hand".
+For example, in I's list at t2, H is not a founder: its cluster there is C.
+
+**Merged view.** At each level, join the cluster of each genome with the
+cluster of every genome in its list, by union-find. A cluster is named by its
+founder. A group is named by its earliest founder in the order, which is the
+one with the smallest number at that level. The view merges only and never
+renames. Numbers: as in "Labels by hand", with t250 and t100 numbered as t50
+is (A 1, B 2, E 3; F founds at t50 only).
+
+A **link** joins two clusters when a genome lists a genome of another cluster.
+The links at each level, from the lists and the founders:
+
+- t250, t100: every genome except B and E is in cluster A. No link.
+- t50: G (cluster A) lists F (cluster F). F lists nothing at t50. H, I and J
+  list no genome of cluster F (F is 91, 91 and 63 away). One link: A and F.
+- t25: G (cluster G) lists F (cluster F). D, H and I are in cluster C and list
+  only genomes of cluster C (C, D and H). J (cluster A) lists A. One link: F
+  and G.
+- t10 to t0: every listed genome is in the cluster of the genome that lists
+  it. For example D, H and I are all in cluster C down to t5, H's t2 cluster
+  is C, and I's t0 cluster is H. No link.
+
+| Level | Cluster (number) | Group (number) |
+| --- | --- | --- |
+| t250, t100 | A (1), B (2), E (3) | itself |
+| t50 | A (1), F (4) | A (1) |
+| t50 | B (2), E (3) | itself |
+| t25 | F (5), G (6) | F (5) |
+| t25 | A (1), B (2), C (3), E (4) | itself |
+| t10, t5 | A (1), B (2), C (3), E (4), F (5), G (6) | itself |
+| t2 | A (1), B (2), C (3), D (4), E (5), F (6), G (7), J (8) | itself |
+| t0 | A (1), B (2), C (3), D (4), E (5), F (6), G (7), H (8), J (9) | itself |
+
+This is the same view as with founders only: in this set, no pair within `t`
+across two clusters has a non-founder on the earlier side.
+
+**Chaining report.** For each group: the label clusters it joins, the genomes
+in it (every genome named by a record or a list), and the longest chain. The
+longest chain is the largest number of joins on a shortest path between two
+clusters of the group, in the graph whose nodes are the clusters and whose
+edges are the joins. A group of one cluster has 0. It counts joins, not SNPs.
+For each join: the number of links that hold it (distinct pairs of genomes),
+the number of distinct genomes on each side of those links, and `bridge` if
+one side has exactly one genome. One genome can hold two links, so the count
+of links alone does not show a bridge.
+
+Genomes per cluster, from "Leader rule by hand":
+
+| Level | Groups: clusters, genomes, longest chain |
+| --- | --- |
+| t250, t100 | A: 1, 8 (A, C, D, F, G, H, I, J), 0; B: 1, 1, 0; E: 1, 1, 0 |
+| t50 | A: 2 (A, F), 8 (7 in A, F in F), 1; B: 1, 1, 0; E: 1, 1, 0 |
+| t25 | A: 1, 2 (A, J), 0; B: 1, 1, 0; C: 1, 4 (C, D, H, I), 0; E: 1, 1, 0; F: 2 (F, G), 2, 1 |
+| t10, t5 | A: 1, 2, 0; B: 1, 1, 0; C: 1, 4, 0; E: 1, 1, 0; F: 1, 1, 0; G: 1, 1, 0 |
+| t2 | A 1; B 1; C 3 (C, H, I); D 1; E 1; F 1; G 1; J 1; each 1 cluster, chain 0 |
+| t0 | A 1; B 1; C 1; D 1; E 1; F 1; G 1; H 2 (H, I); J 1; each 1 cluster, chain 0 |
+
+| Level | Join | Links | Genomes of the first cluster | Genomes of the second cluster | Bridge |
+| --- | --- | --- | --- | --- | --- |
+| t50 | A (1) and F (4) | 1 (G-F) | 1 (G, in A's t50 cluster) | 1 (F) | yes |
+| t25 | F (5) and G (6) | 1 (G-F) | 1 (F) | 1 (G) | yes |
+
+No join in this set has two genomes on each side, so no join here is "not a
+bridge". `src/name_merged.rs` (test `bridge_counts_genomes_per_side`) and
+`tests/prop_name.rs` test that case.
+
+**Private isolates.** `cast name assign` lists, at each level the isolate
+joined, every public genome in the published records that passes. Its record
+has no level where it would found, so it has no list there. R fails the 90%
+rule against every genome, so it has no level and no list. Distances from the
+slot sets (Q and J share the block, so Q-J is 30 also before the filter):
+
+| | A | C | D | F | G | H | I | J |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| K | 34 | 4 | 0 | 94 | 79 | 5 | 5 | 37 |
+| L | 38 | 8 | 12 | 98 | 83 | 9 | 9 | 41 |
+| M | 55 | 85 | 89 | 115 | 100 | 86 | 86 | 58 |
+| N | 40 | 70 | 74 | 100 | 85 | 71 | 71 | 43 |
+| O | 31 | 1 | 5 | 91 | 76 | 2 | 2 | 34 |
+| Q | 33 | 3 | 7 | 92 | 78 | 4 | 4 | 30 |
+
+Q-F is 92 for the same cause as F-J: Q has J's block, so F1 removes F's slot
+at 47,220 too. (The first hand value was 93.)
+
+| Isolate | t250 and t100 | t50 | t25 | t10 | t5 | t2 | t0 |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| K | A, C, D, F, G, H, I, J | A, C, D, H, I, J | C, D, H, I | C, D, H, I | C, D, H, I | D | D |
+| L | A, C, D, F, G, H, I, J | A, C, D, H, I, J | C, D, H, I | C, H, I | | | |
+| M | t250: A, C, D, F, G, H, I, J; t100: A, C, D, G, H, I, J | | | | | | |
+| N | A, C, D, F, G, H, I, J | A, J | | | | | |
+| O | A, C, D, F, G, H, I, J | A, C, D, H, I, J | C, D, H, I | C, D, H, I | C, D, H, I | C, H, I | |
+| Q | A, C, D, F, G, H, I, J | A, C, D, H, I, J | C, D, H, I | C, D, H, I | C, H, I | | |
+
+Empty cells after the last list are levels the isolate did not join. M joins
+t250 and t100 only; F (115) is within 250 but not within 100. Each listed
+genome is in the cluster that the isolate joined at that level (for example,
+at t2 H and I are in C's cluster, which O joined), so adding the private
+records to the merged view joins no clusters.
+
 ## Private isolates (issue 60)
 
 `PRIV_K`, `PRIV_L`, `PRIV_M`, `PRIV_N`, `PRIV_O`, `PRIV_Q` and `PRIV_R` are
@@ -376,9 +521,11 @@ by `cast name build` have no `flags` key.
 
 ### Late start (spec issue 57, rule 4)
 
-A lab that holds only the founder table built from S1 and then S2 (`--previous`),
-and the profiles of the 9 founders (not I), gives the private isolates the same
-records as a lab that built the table in one run over S1 and S2 and holds every
-profile. This shows that a lab needs only the table and the founder profiles.
-That the table built in two runs equals the table of one run is shown by
-`tests/feedback_m4.rs`.
+A lab that holds the founder table built from S1 and then S2 (`--previous`),
+the records of the two runs and the profiles of the 10 public genomes gives the
+private isolates the same records as a lab that built the table in one run over
+S1 and S2. Since issue 64, a lab that names private isolates needs the founder
+table, all the published records and the profile of every public genome (I
+too), not only the founder profiles: each record lists every public genome
+within `t`, so the isolate is compared with each of them. That the table built
+in two runs equals the table of one run is shown by `tests/feedback_m4.rs`.

@@ -20,7 +20,13 @@
 //!   the two profiles;
 //! - rule 11: 1 and 8 threads give the same bytes;
 //! - the anchors are exactly the 3 nearest founders compared while naming, by
-//!   filtered `d`, then by order key (SPEC 7.4).
+//!   filtered `d`, then by order key (SPEC 7.4);
+//! - the genomes within `t` of each level (issue 64) are exactly those that a
+//!   plain scan over all earlier genomes finds, in order, with their founders;
+//! - the merged view (issue 64) equals the connected components of a plain
+//!   second implementation, does not depend on the order of the records, and
+//!   puts every pair within `t` that passes the 90% rule in one group;
+//! - the chaining report counts every founder and every genome once per level.
 //!
 //! Limits: 24 genomes of 60 kb with at most a few hundred differences. The test
 //! checks the rules on small clusters; it says nothing about run time on a real
@@ -36,10 +42,13 @@
 //!
 //! Run: cargo test --release --test prop_name
 
+use cast::name::PublicGenome;
 use cast::name::{
     build, founder_table_text, read_founder_table, read_snapshot, record_json, write_founder_table,
     FounderTable, NameError, Record, Snapshot, SnapshotGenome, LADDER,
 };
+use cast::name_merged::{merge, read_record_links};
+use cast::name_records::read_public_records;
 use cast::{
     filtered_distance, profile_assembly, read_assembly, FilterParams, FilteredComparison, Profile,
     DEFAULT_K, SPEC_VERSION,
@@ -225,7 +234,7 @@ fn load(acc: &str) -> Result<Profile, NameError> {
 
 /// `build`, then the founder table and the records as text.
 fn run(
-    previous: Option<FounderTable>,
+    previous: Option<(FounderTable, Vec<PublicGenome>)>,
     snapshots: &[Snapshot],
     threads: usize,
 ) -> (FounderTable, Vec<Record>, String, Vec<String>) {
@@ -264,12 +273,26 @@ fn through_file(t: &FounderTable) -> FounderTable {
     back
 }
 
-/// Rule 3 for one split: build snapshots[..k], write the table, read it back,
-/// add snapshots[k..]; the table must equal the full replay and the records of
-/// the two runs together must equal the records of the full replay.
+/// The table and the records of a first run, written to files and read back
+/// as `build --previous` and `--previous-records` read them.
+fn previous_of(table: &FounderTable, lines: &[String]) -> (FounderTable, Vec<PublicGenome>) {
+    let t = through_file(table);
+    let p = temp_path("records.jsonl");
+    let text: String = lines.iter().map(|l| format!("{l}\n")).collect();
+    std::fs::write(&p, text).unwrap();
+    let g = read_public_records(std::slice::from_ref(&p), &t).unwrap();
+    std::fs::remove_file(&p).unwrap();
+    (t, g)
+}
+
+/// Rule 3 for one split: build snapshots[..k], write the table and the
+/// records, read them back, add snapshots[k..]; the table must equal the full
+/// replay and the records of the two runs together must equal the records of
+/// the full replay.
 fn check_incremental(snapshots: &[Snapshot], k: usize, full: &(String, Vec<String>)) {
     let (first, _, _, first_records) = run(None, &snapshots[..k], 1);
-    let (_, _, text, rest_records) = run(Some(through_file(&first)), &snapshots[k..], 1);
+    let prev = previous_of(&first, &first_records);
+    let (_, _, text, rest_records) = run(Some(prev), &snapshots[k..], 1);
     assert_eq!(
         text, full.0,
         "split at {k}: founder table differs from replay"
@@ -539,7 +562,222 @@ fn check_records(table: &FounderTable, records: &[Record]) {
             same("anchor", &a.comparison, &a.accession);
             assert_eq!(a.profile_hash, genome(&a.accession).hash);
         }
+
+        // Genomes within t (issue 64): every genome earlier in the order
+        // than this one, founder or not, that passes at t, in order-key order,
+        // with its founder at the level. A plain scan over all the records,
+        // sorted here by the order key.
+        let mut earlier: Vec<&Record> = records
+            .iter()
+            .filter(|e| {
+                key(
+                    &e.snapshot_id,
+                    e.first_public_date.as_deref().unwrap(),
+                    &e.accession,
+                ) < gkey
+            })
+            .collect();
+        earlier.sort_by_key(|e| {
+            key(
+                &e.snapshot_id,
+                e.first_public_date.as_deref().unwrap(),
+                &e.accession,
+            )
+        });
+        for (i, &t) in LADDER.iter().enumerate() {
+            let want: Vec<(&str, &str)> = earlier
+                .iter()
+                .filter(|e| passes(g, &e.accession, t))
+                .map(|e| (e.accession.as_str(), e.levels[i].founder.as_str()))
+                .collect();
+            let got: Vec<(&str, &str)> = r.levels[i]
+                .within_t
+                .iter()
+                .map(|w| (w.accession.as_str(), w.founder.as_str()))
+                .collect();
+            assert_eq!(got, want, "{g}: within_t at {t}");
+            for w in &r.levels[i].within_t {
+                same("within_t", &w.comparison, &w.accession);
+                assert_eq!(w.profile_hash, genome(&w.accession).hash);
+            }
+        }
     }
+}
+
+/// One join of the chaining report: (t, cluster a, cluster b, links, genomes
+/// of a in the links, genomes of b, bridge).
+type JoinKey = (u64, String, String, usize, usize, usize, bool);
+
+/// The merged view (issue 64) from records written to a file in the given
+/// order, as (t, founder, group) rows, and its joins.
+fn merged_rows(
+    table: &FounderTable,
+    lines: &[&String],
+) -> (Vec<(u64, String, String)>, Vec<JoinKey>) {
+    let p = temp_path("records.jsonl");
+    let text: String = lines.iter().map(|l| format!("{l}\n")).collect();
+    std::fs::write(&p, text).unwrap();
+    let links = read_record_links(&p).unwrap();
+    std::fs::remove_file(&p).unwrap();
+    let m = merge(table.clone(), &links).unwrap();
+    // Chaining report: every founder of the level is in one group, every
+    // record is counted once per level, and a join has at least one link.
+    for &t in &LADDER {
+        let groups: Vec<_> = m.groups.iter().filter(|g| g.t == t).collect();
+        let founders = m.view.iter().filter(|r| r.t == t).count();
+        assert_eq!(groups.iter().map(|g| g.clusters).sum::<usize>(), founders);
+        assert_eq!(groups.iter().map(|g| g.genomes).sum::<usize>(), lines.len());
+        for g in &groups {
+            assert!(g.longest_chain < g.clusters, "chain longer than the group");
+        }
+    }
+    assert!(m
+        .joins
+        .iter()
+        .all(|j| j.links >= 1 && j.number_a < j.number_b));
+    let joins = m
+        .joins
+        .iter()
+        .map(|j| {
+            (
+                j.t,
+                j.cluster_a.clone(),
+                j.cluster_b.clone(),
+                j.links,
+                j.genomes_a,
+                j.genomes_b,
+                j.bridge(),
+            )
+        })
+        .collect();
+    let view = m
+        .view
+        .into_iter()
+        .map(|r| (r.t, r.founder, r.group))
+        .collect();
+    (view, joins)
+}
+
+/// With every record given, no pair within t is in two groups (issue 64):
+/// the later genome of a pair lists the earlier one.
+fn check_no_split(view: &[(u64, String, String)], records: &[Record]) {
+    for (i, &t) in LADDER.iter().enumerate() {
+        let group = |f: &str| {
+            view.iter()
+                .find(|(vt, vf, _)| *vt == t && vf == f)
+                .map(|(_, _, g)| g.clone())
+                .unwrap()
+        };
+        for a in records {
+            for b in records {
+                if a.accession < b.accession && passes(&a.accession, &b.accession, t) {
+                    assert_eq!(
+                        group(&a.levels[i].founder),
+                        group(&b.levels[i].founder),
+                        "{} and {} within {t} are in two groups",
+                        a.accession,
+                        b.accession
+                    );
+                }
+            }
+        }
+    }
+}
+
+/// The merged view written out again: at each level, the founders of the level
+/// are nodes, each genome within t in a record is an edge from the record's
+/// own founder to that genome's founder, and a group is a connected component
+/// named by its earliest founder.
+/// Components by repeated relaxation (slow, plain). The joins: for each pair
+/// of two different clusters, the distinct pairs of genomes that a record
+/// lists across them, and the distinct genomes on each side; a bridge when a
+/// side has one genome. Clusters are ordered by their row in the table.
+fn merged_plain(
+    table: &FounderTable,
+    records: &[Record],
+) -> (Vec<(u64, String, String)>, Vec<JoinKey>) {
+    let mut out = Vec::new();
+    let mut joins_out = Vec::new();
+    let row = |a: &str| table.rows.iter().position(|r| r.accession == a).unwrap();
+    for (i, &t) in LADDER.iter().enumerate() {
+        let nodes: Vec<&str> = table
+            .rows
+            .iter()
+            .filter(|r| r.founds_at <= i)
+            .map(|r| r.accession.as_str())
+            .collect();
+        let mut edges: Vec<(&str, &str)> = Vec::new();
+        // (row a, row b) -> (genome pairs, genomes of a, genomes of b).
+        type Sides<'a> = (Vec<(&'a str, &'a str)>, Vec<&'a str>, Vec<&'a str>);
+        let mut joins: std::collections::BTreeMap<(usize, usize), Sides> = Default::default();
+        for r in records {
+            let l = &r.levels[i];
+            for w in &l.within_t {
+                edges.push((l.founder.as_str(), w.founder.as_str()));
+                let (ra, rb) = (row(&l.founder), row(&w.founder));
+                if ra == rb {
+                    continue;
+                }
+                let j = joins.entry((ra.min(rb), ra.max(rb))).or_default();
+                let (x, y) = (r.accession.as_str(), w.accession.as_str());
+                if !j.0.contains(&(x.min(y), x.max(y))) {
+                    j.0.push((x.min(y), x.max(y)));
+                }
+                let (own, other) = if ra < rb {
+                    (&mut j.1, &mut j.2)
+                } else {
+                    (&mut j.2, &mut j.1)
+                };
+                if !own.contains(&x) {
+                    own.push(x);
+                }
+                if !other.contains(&y) {
+                    other.push(y);
+                }
+            }
+        }
+        for ((a, b), (pairs, ga, gb)) in joins {
+            joins_out.push((
+                t,
+                table.rows[a].accession.clone(),
+                table.rows[b].accession.clone(),
+                pairs.len(),
+                ga.len(),
+                gb.len(),
+                ga.len() == 1 || gb.len() == 1,
+            ));
+        }
+        // group[k]: index in `nodes` of the earliest node known to be linked.
+        let at = |a: &str| nodes.iter().position(|n| *n == a).unwrap();
+        let mut group: Vec<usize> = (0..nodes.len()).collect();
+        loop {
+            let mut changed = false;
+            for &(a, b) in &edges {
+                let (x, y) = (at(a), at(b));
+                let m = group[x].min(group[y]);
+                for k in [x, y] {
+                    if group[k] != m {
+                        group[k] = m;
+                        changed = true;
+                    }
+                }
+                // Carry a lowered group to every node that held the old one.
+                for k in 0..nodes.len() {
+                    if group[group[k]] < group[k] {
+                        group[k] = group[group[k]];
+                        changed = true;
+                    }
+                }
+            }
+            if !changed {
+                break;
+            }
+        }
+        for (k, n) in nodes.iter().enumerate() {
+            out.push((t, n.to_string(), nodes[group[k]].to_string()));
+        }
+    }
+    (out, joins_out)
 }
 
 /// Rule 1 runs 25 cases x 4 workers x 10 orders = 1,000 shuffled orders. One
@@ -607,10 +845,24 @@ proptest! {
     /// Rules 5, 6, 7 on the full build, and rule 11: 8 threads give the bytes
     /// of 1 thread.
     #[test]
-    fn rules5_6_7_11_records(s in scenario(12, 24)) {
+    fn rules5_6_7_11_records(s in scenario(12, 24), seed in any::<u64>()) {
         let snaps = snapshots_of(&s, None);
         let (table, records, text, lines) = run(None, &snaps, 1);
         check_records(&table, &records);
+        // The merged view: equal to the plain components, and the same for the
+        // records in reverse and in a seeded shuffle.
+        let forward: Vec<&String> = lines.iter().collect();
+        let view = merged_rows(&table, &forward);
+        // The view, and every join with its links, genomes per side and
+        // bridge flag, equal the plain second implementation.
+        prop_assert_eq!(&view, &merged_plain(&table, &records));
+        let view = view.0;
+        check_no_split(&view, &records);
+        let mut order = forward.clone();
+        order.reverse();
+        prop_assert_eq!(&merged_rows(&table, &order).0, &view);
+        Rng(seed).shuffle(&mut order);
+        prop_assert_eq!(&merged_rows(&table, &order).0, &view);
         let (_, _, t8, l8) = run(None, &snaps, 8);
         prop_assert_eq!(t8, text);
         prop_assert_eq!(l8, lines);

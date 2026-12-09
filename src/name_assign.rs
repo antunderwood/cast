@@ -10,12 +10,18 @@
 //! first 4 hex digits of the isolate's profile hash. The counter is kept by the
 //! lab in a text file. Provisional parts do not converge between labs.
 //!
+//! At each level it joins, the record also lists every public genome within
+//! `t` (issue 64). So `assign` reads the published records, which name every
+//! public genome (founders and genomes that found nowhere), and compares the
+//! isolate with each of them: it needs the profile of every public genome.
+//!
 //! [`run`] is the whole command: it reads and checks the inputs, takes the
 //! counter lock, names the isolates and writes the counter and the records.
 
 use crate::name::{
-    anchors, check_species, is_token, name_one, read_founder_table, spec_major, write_atomic,
-    write_records, FounderTable, NameError, Naming, PrivateMark, Record, State, LADDER, T50,
+    anchors, check_spec, check_table, is_token, name_one, read_founder_table, spec_major,
+    within_t_genomes, write_atomic, write_records, Compare, FounderTable, NameError, Naming,
+    PrivateMark, PublicGenome, Record, State, LADDER, T50,
 };
 use crate::profile::Profile;
 use crate::recomb::FilterParams;
@@ -34,8 +40,12 @@ const HASH_TAG: usize = 4;
 pub struct Options<'a> {
     /// Founder table (record 0013).
     pub table: &'a Path,
-    /// Folder of the founders' profiles, `<accession>.castp`.
+    /// Folder of the profiles of every public genome in `records`,
+    /// `<accession>.castp` (the founders and the genomes that found nowhere).
     pub founders: &'a Path,
+    /// The published records of the runs that made the table (issue 64):
+    /// they name every public genome, founder or not.
+    pub records: &'a [PathBuf],
     /// Profiles of the private isolates; the file stem names the isolate.
     pub profiles: &'a [PathBuf],
     /// Lab code and counter file for provisional parts (both or neither).
@@ -79,22 +89,6 @@ fn check_lab_code(lab: &str) -> Result<(), NameError> {
     } else {
         Err(NameError::LabCode(lab.to_string()))
     }
-}
-
-/// Check a founder table before naming against it: its species code is known
-/// and its spec version is this one. `read_founder_table` has checked the
-/// ladder. Labels are checked against the founder columns by
-/// `State::from_table`.
-fn check_table(table: &FounderTable) -> Result<(), NameError> {
-    check_species(&table.species)?;
-    if table.spec_version != crate::SPEC_VERSION {
-        return Err(NameError::SpecVersion {
-            what: "founder table".into(),
-            found: table.spec_version.clone(),
-            expected: crate::SPEC_VERSION.into(),
-        });
-    }
-    Ok(())
 }
 
 /// Read a counter file: one integer, 1 or more, optionally followed by `\n`.
@@ -172,11 +166,13 @@ impl Drop for CounterLock {
 /// are skipped, never given twice. Nothing is written if a check fails.
 pub fn run(o: &Options) -> Result<Summary, NameError> {
     let table = read_founder_table(o.table)?;
-    check_table(&table)?;
+    check_table(&table, None)?;
     if let Some((lab, _)) = o.provisional {
         check_lab_code(lab)?;
     }
+    let public = crate::name_records::read_public_records(o.records, &table)?;
     let founders: HashSet<&str> = table.rows.iter().map(|r| r.accession.as_str()).collect();
+    let others: HashSet<&str> = public.iter().map(|g| g.accession.as_str()).collect();
     let mut names = Vec::with_capacity(o.profiles.len());
     let mut seen = HashSet::new();
     for p in o.profiles {
@@ -191,15 +187,18 @@ pub fn run(o: &Options) -> Result<Summary, NameError> {
         if founders.contains(name) {
             return Err(NameError::IsolateIsFounder(name.to_string()));
         }
+        if others.contains(name) {
+            return Err(NameError::IsolateIsPublic(name.to_string()));
+        }
         names.push(name.to_string());
     }
-    // Fail before any distance: every founder profile file must exist. Hashes
-    // are checked when each is read.
-    for r in &table.rows {
-        let path = o.founders.join(format!("{}.castp", r.accession));
+    // Fail before any distance: the profile file of every public genome
+    // (founders included) must exist. Hashes are checked when each is read.
+    for g in &public {
+        let path = o.founders.join(format!("{}.castp", g.accession));
         if !path.is_file() {
             return Err(NameError::FounderFile {
-                accession: r.accession.clone(),
+                accession: g.accession.clone(),
                 path,
             });
         }
@@ -218,13 +217,7 @@ pub fn run(o: &Options) -> Result<Summary, NameError> {
         })?;
         // The reader refuses an unknown spec version; this refuses a known one
         // that is not this build's.
-        if profile.spec_version() != crate::SPEC_VERSION {
-            return Err(NameError::SpecVersion {
-                what: format!("profile of {name}"),
-                found: profile.spec_version().to_string(),
-                expected: crate::SPEC_VERSION.into(),
-            });
-        }
+        check_spec(format!("profile of {name}"), profile.spec_version())?;
         isolates.push(Isolate { name, profile });
     }
     let load = |acc: &str| {
@@ -236,7 +229,7 @@ pub fn run(o: &Options) -> Result<Summary, NameError> {
         })
     };
     let Some((lab, counter)) = o.provisional else {
-        let (records, _) = assign(table, &isolates, &load, None, o)?;
+        let (records, _) = assign(table, &public, &isolates, &load, None, o)?;
         write_records(o.output, &records)?;
         return Ok(Summary {
             isolates: records.len(),
@@ -250,7 +243,7 @@ pub fn run(o: &Options) -> Result<Summary, NameError> {
         counter,
         next: first,
     };
-    let (records, next) = assign(table, &isolates, &load, Some(&p), o)?;
+    let (records, next) = assign(table, &public, &isolates, &load, Some(&p), o)?;
     if next != first {
         write_counter(counter, next)?;
     }
@@ -293,8 +286,9 @@ fn private_label(
 /// Name private isolates against a founder table (SPEC 7.3 steps 2 and 3).
 /// The inputs are checked by [`run`].
 ///
-/// `load` reads the profile of a founder by accession; its hash and spec
-/// version are checked against the table. Isolates are named in the order
+/// `load` reads the profile of a public genome by accession; its hash and
+/// spec version are checked against the table or the records. `public` holds
+/// every public genome of the records, in order-key order (issue 64). Isolates are named in the order
 /// given, each against the table only: an isolate never founds, so it is never
 /// a candidate for a later one (spec issue 57, rule 10). An isolate that would
 /// found takes the next counter value of `provisional`; without it, the run is
@@ -302,6 +296,7 @@ fn private_label(
 /// counter value (the first one if no isolate took one, 0 without a counter).
 fn assign(
     table: FounderTable,
+    public: &[PublicGenome],
     isolates: &[Isolate],
     load: &dyn Fn(&str) -> Result<Profile, NameError>,
     provisional: Option<&Provisional>,
@@ -315,22 +310,27 @@ fn assign(
     let mut next = provisional.map_or(0, |p| p.next);
     let mut cache: HashMap<String, Profile> = HashMap::new();
     let params = FilterParams::default();
+    let cx = Compare {
+        load,
+        spec_version: &spec_version,
+        params: &params,
+        threads: o.threads,
+    };
     let mut records = Vec::with_capacity(isolates.len());
     for i in isolates {
         let Naming {
             founders,
-            levels,
+            mut levels,
             compared,
             founds_at,
-        } = name_one(
-            &state,
-            &i.profile,
-            &mut cache,
-            load,
-            &spec_version,
-            &params,
-            o.threads,
-        )?;
+            done,
+        } = name_one(&state, &i.profile, &mut cache, &cx)?;
+        // Genomes within t (issue 64): every public genome of the records,
+        // at the levels the isolate joined.
+        let within = within_t_genomes(&i.profile, public, &mut cache, &cx, &done)?;
+        for (l, w) in levels.iter_mut().zip(within) {
+            l.within_t = w;
+        }
         let hash = i.profile.hash();
         let part = match (founds_at, provisional) {
             (None, _) => None,

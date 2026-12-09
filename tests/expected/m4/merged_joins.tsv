@@ -1,0 +1,7 @@
+#cast_merged_joins	1
+#spec_version	cast:1-dev.1
+#species	TST
+#snapshots	S1,S2
+t	cluster_a	number_a	cluster_b	number_b	links	genomes_a	genomes_b	bridge	group	group_number
+50	TEST_A.1	1	TEST_F.1	4	1	1	1	bridge	TEST_A.1	1
+25	TEST_F.1	5	TEST_G.1	6	1	1	1	bridge	TEST_F.1	5

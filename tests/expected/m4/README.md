@@ -3,7 +3,10 @@
 | File | Content |
 | --- | --- |
 | `founder_table.tsv` | founder table (9 founders) of the 10 genomes of `tests/test-files/m4/` in snapshots S1 and S2 (record 0013) |
-| `records.jsonl` | one record per genome (10), same run (record 0013) |
+| `records.jsonl` | one record per genome (10), same run (record 0013), with the genomes within `t` of each level (issue 64) |
+| `merged_view.tsv` | merged view through bridging genomes of the records above (issue 64, record 0013) |
+| `merged_groups.tsv` | chaining report per group of the same view (`--groups`) |
+| `merged_joins.tsv` | chaining report per join of two clusters (`--joins`) |
 
 The labels, founders, `founds_at` values and anchors in these files are the ones
 worked out by hand in `tests/test-files/m4/README.md`. `tests/feedback_m4.rs` checks
@@ -21,6 +24,21 @@ not fix.
         --snapshots tests/test-files/m4/S1.tsv tests/test-files/m4/S2.tsv \
         --profiles $D -o tests/expected/m4/founder_table.tsv \
         --records tests/expected/m4/records.jsonl
+
+    cast name merged --table tests/expected/m4/founder_table.tsv \
+        --records tests/expected/m4/records.jsonl -o tests/expected/m4/merged_view.tsv \
+        --groups tests/expected/m4/merged_groups.tsv --joins tests/expected/m4/merged_joins.tsv
+
+The genomes within `t`, the merged view and the chaining report are worked out
+by hand in `tests/test-files/m4/README.md` ("Genomes within t and the merged
+view"). Issue
+64 changed `records.jsonl` only by the `within_t` key of each level. This prints
+nothing: the file without that key has the bytes of the file before issue 64.
+
+    sed -E 's/,"within_t":\[[^]]*\]//g' tests/expected/m4/records.jsonl |
+        cmp - <(git show 172b17c:tests/expected/m4/records.jsonl)
+
+The founder table did not change.
 
 Profiles of spec version `cast:1-dev.1`. The output is the same with `--threads` 1, 3
 and 8, and when S2 is added in a second run with `--previous` (the feedback test

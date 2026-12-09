@@ -13,6 +13,8 @@ pub mod distance;
 pub mod io;
 pub mod name;
 pub mod name_assign;
+pub mod name_merged;
+pub mod name_records;
 pub mod profile;
 pub mod recomb;
 mod site;

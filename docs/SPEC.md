@@ -339,6 +339,14 @@ Each published isolate has a machine-readable **record**. It MUST carry:
 - the spec version and the snapshot ID;
 - the label (7.5);
 - for each level: the founder accession, filtered and unfiltered `d`, and `n`;
+- for each level: every **genome within `t`**, with its accession, its founder
+  at that level, filtered and unfiltered `d`, and `n` before and after the
+  filter. These are the genomes, founder or not, that come before the genome in
+  the order of 7.3 step 1, across the whole species, that pass the rule of 7.3
+  step 3 at `t`, in that order (issue 64; Ant, 2026-12-09). The founder joined
+  is one of them. The list changes no label. For a private isolate, they are
+  the public genomes of the published records, and the list is only at the
+  levels it joined;
 - an **anchor block**, dated: the accession, `d` and `n` for the 3 nearest
   founders compared while naming the genome (the candidates of step 3 up to and
   including the chosen one at each level, or all candidates at a level where the
@@ -423,7 +431,9 @@ Public records MUST NOT be used to confirm a match.
 
 Known limit: if `r` is the distance from A or B to the nearest F, then `L >= d(A,B) -
 2r`. Thus B is surely excluded only above `t + 2r`. The rule is exact only if A, B and
-F share the same sites, so false exclusions are possible; `m` covers this.
+F share the same sites, so false exclusions are possible. The margin `m` is not yet
+validated, and this rule is not yet built: issue 61 holds it until a check on real data
+sets how F is chosen and how large the margin must be.
 
 For a new clone with no close eligible genome, labs SHOULD deposit one sentinel isolate
 early, so that it founds the clone for all labs. Where a lab cannot deposit, two labs
@@ -449,6 +459,30 @@ labels for 12 months.
     founder's.
   Only the exclusion rule of 7.7 and a direct comparison can rule in or out. The
   `d` values in the record show how near the founders are.
+- The **merged view** (`cast name merged`, issue 64) joins, at each level, the
+  cluster of each genome with the cluster of every genome within `t` in its
+  record (7.4). It only merges: no label changes, and a group is named by its
+  earliest founder. It finds clusters that a bridging genome links, as a
+  SnapperDB address does. With every record given, no pair within `t` that
+  passes the 90% rule is in two groups. But this is single linkage over the
+  clusters: groups can chain, so two genomes of one group can be far more
+  than `t` apart. The chaining report of `cast name merged` gives, per group,
+  the clusters, the genomes and the longest chain, and per join, the links
+  that hold it and the genomes on each side. A join is a **bridge** when one
+  side has exactly one genome, because one genome can hold two or more links.
+  The longest chain counts joins between clusters, not SNPs. The report does
+  not give the SNP span of a group. A group can grow and merge as records are
+  added, so a group name is not a stable label.
+- A private isolate has no list at the level where it would found, so it is
+  no bridge there. The list of a private record holds public genomes only.
+  Thus the merged view never links two private isolates to each other.
+- Each new genome is compared with every earlier genome to fill its lists
+  (7.4). For `N` genomes, a build makes `N(N-1)/2` comparisons between genomes
+  and keeps every profile in memory. A record lists up to all earlier genomes at
+  each level, so the size of one record grows with `N`, and the size of all
+  records together grows with `N^2`. No measured run time or size is given
+  here. A sketch can shortlist the candidates later; issue 55 measures the
+  cost.
 - The anchors are the founders compared while naming, not the nearest founders.
   A later founder nearer than the chosen one is not compared, so it is not an
   anchor. This makes 7.7 exclude less often. It does not make an exclusion wrong.
