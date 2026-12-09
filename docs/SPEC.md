@@ -265,7 +265,9 @@ holding the same inputs can verify any published distance.
 
 ## 7. Nomenclature
 
-Decision records 0004, 0005 and 0006 (status proposed) set this section. The goal
+Decision records 0004, 0005, 0006 and 0013 (status proposed) set this section.
+Record 0013 holds the layouts of the snapshot list, the founder table and the
+record. The goal
 is a label that labs can share in public and say aloud, and a record that lets a
 receiving lab exclude an isolate, or flag it as a candidate, with no private data.
 Full genomes move only by private exchange between labs.
@@ -308,12 +310,15 @@ enter `d`. Validation study 3 reviews this rule.
 
 1. Sort the eligible genomes of one species by the snapshot in which each first
    became eligible (7.6), then by INSDC first-public date, then by the smaller
-   profile hash.
+   accession (compared as bytes). The profile hash is not in the key, because it
+   changes with the spec version (Ant, 2026-12-09). Two isolates of one clone can
+   have the same profile.
 2. Take each genome in turn. For each level from 250 down to 0, look only at the
    founders inside the genome's cluster at the next coarser level (at 250, all
    founders of the species).
-3. Among those founders, take the earliest one with filtered `d <= t`, `n` at least
-   0.90 of the smaller profile, and with the genome passing the structural gates. That
+3. Among those founders, take the earliest one with filtered `d <= t`, `n` before
+   the filter at least 0.90 of the site count of the smaller profile, and with the
+   genome passing the structural gates. That
    founder is the genome's cluster at level `t`.
 4. If there is none, the genome founds a cluster at level `t` and at every finer
    level.
@@ -334,8 +339,10 @@ Each published isolate has a machine-readable **record**. It MUST carry:
 - the spec version and the snapshot ID;
 - the label (7.5);
 - for each level: the founder accession, filtered and unfiltered `d`, and `n`;
-- an **anchor block**, dated: the accession, `d` and `n` for the 3 nearest eligible
-  genomes;
+- an **anchor block**, dated: the accession, `d` and `n` for the 3 nearest
+  founders compared while naming the genome (the candidates of step 3 up to and
+  including the chosen one at each level, or all candidates at a level where the
+  genome founds), by filtered `d`, then by the order of step 1;
 - the read platform and a statement that the mask was applied;
 - the profile hash.
 
@@ -344,21 +351,32 @@ Each published isolate has a machine-readable **record**. It MUST carry:
 The **label** is the short form for people. Example:
 
 ```
-SAL1-L12045:3.1.1.2.1
+SAL1-L12045:33012.91233.140022.201113.320998
 ```
 
-- `SAL`: species code, from a fixed table in the spec.
+- `SAL`: species code, from the table below.
 - `1`: spec major version.
 - `L12045`: the t50 founder, numbered in date order across the species. The record
   holds the t250 and t100 founders above it.
-- `3.1.1.2.1`: levels t25, t10, t5, t2 and t0, each numbered in date order inside its
-  parent.
+- `33012.91233.140022.201113.320998`: the founders at t25, t10, t5, t2 and t0.
+  Each level numbers its founders across the whole species in the order of 7.3
+  step 1 (SnapperDB style; Ant, 2026-12-09). So one number at one level names one
+  cluster in the species, and it does not depend on the levels above it.
 
-A label MAY be cut at any level: `SAL1-L12045:3.1` is a t10 cluster. A lab MAY add
+Species codes:
+
+| Code | Species |
+| --- | --- |
+| `SAL` | *Salmonella enterica* |
+| `TST` | test data only; never for real isolates |
+
+A new code needs a new spec version.
+
+A label MAY be cut at any level: `SAL1-L12045:33012.91233` is a t10 cluster. A lab MAY add
 free text such as `(Enteritidis)`. Matching MUST NOT use it.
 
 Where a private isolate would found a cluster, the label ends with a provisional part
-`P-<LABCODE>-<counter>`, for example `SAL1-L12045:3.P-LABX-7`. Provisional parts do not
+`P-<LABCODE>-<counter>`, for example `SAL1-L12045:33012.P-LABX-7`. Provisional parts do not
 converge between labs. After deposit, the provisional name stays as a synonym of the
 public label.
 
@@ -398,8 +416,22 @@ labels for 12 months.
 
 ### 7.9 Known limits
 
-- Two isolates closer than `t` can fall under two founders at a boundary. The `d`
-  values in the record show this.
+- The leader rule takes the earliest founder that passes, not the nearest, and the
+  levels are nested. So a split at a coarse level carries down to every finer level.
+  Two isolates 1 SNP apart can have labels that differ from the t250 level on, if
+  they fall under two founders at a coarse boundary. In the test case of milestone
+  4, two genomes 15 SNPs apart get `L1` and `L4`. Single linkage (as in SnapperDB)
+  does not have this split, but its clusters merge as data grow, which 7.3 forbids.
+- Thus a label alone cannot rule an isolate in or out of an outbreak:
+  - a different label at level `t` does not mean `d > t`;
+  - the same label at level `t` does not mean `d <= t`. Two members of one cluster
+    can be up to `2t` apart, or more where their shared sites differ from the
+    founder's.
+  Only the exclusion rule of 7.7 and a direct comparison can rule in or out. The
+  `d` values in the record show how near the founders are.
+- The anchors are the founders compared while naming, not the nearest founders.
+  A later founder nearer than the chosen one is not compared, so it is not an
+  anchor. This makes 7.7 exclude less often. It does not make an exclusion wrong.
 - A new clone has only coarse levels until a genome of it becomes eligible.
 - The snapshot list is a small shared object. Someone must publish it. Anyone can
   check it.

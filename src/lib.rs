@@ -11,6 +11,7 @@
 
 pub mod distance;
 pub mod io;
+pub mod name;
 pub mod profile;
 pub mod recomb;
 mod site;

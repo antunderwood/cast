@@ -41,8 +41,10 @@ Any change that breaks one of these is wrong, however convenient:
   content varies between isolates.
 - **Spec version in every artefact.** Profiles, sketches and index entries all carry
   it. Comparing across versions must be refused, loudly, not silently coerced.
-- **No central state.** No service that must be running, no registry that must be
-  consulted, no identifier that someone has to issue.
+- **No central identifier issuer.** No service that must be running, no registry
+  that must be consulted, no identifier that someone has to issue. A published
+  founder table (SPEC 7) is allowed, because anyone can recompute it from the public
+  snapshot lists and the spec.
 
 ## Working agreements
 
@@ -52,7 +54,7 @@ Any change that breaks one of these is wrong, however convenient:
   not in split k-mer encoding.
 - Property-based tests for everything with an invariant: canonicalisation is
   idempotent, distance is symmetric, distance to self is zero, adding isolates
-  never changes an existing distance, names only merge.
+  never changes an existing distance, labels never change within a spec version.
 - Every numeric claim in a commit message or a doc must be reproducible by a command
   in the repo. If you cannot reproduce it, do not write it.
 - Do not oversell. This scheme does not solve recombination, and it is a within-species

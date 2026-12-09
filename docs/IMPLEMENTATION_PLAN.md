@@ -66,14 +66,24 @@ of one serovar rather than a diverse set, because the diverse case flatters it.
 
 ## Milestone 4: nomenclature
 
-Implement section 7, with the display encoding behind a trait so that base32,
-proquint-style and accession-based renderings are interchangeable.
+Implement section 7: the leader rule over published snapshot lists, the label of
+record 0005, and the snapshot list, founder table and record of record 0013 (spec
+issue 57).
 
-Exit: over at least 1,000 random insertion orders of a fixed isolate set, exactly one
-naming outcome. Under incremental growth, every change is a merge, and every retired
-name resolves to its successor. Add a test that deliberately simulates two nodes with
-overlapping but unequal isolate sets and asserts the documented behaviour, which is
-that they may legitimately disagree until they converge.
+Exit (issue 57, rules 1 to 4):
+
+1. Input order: the same snapshot sequence, with the genomes given in 1,000 random
+   input orders, gives byte-identical founder tables and records.
+2. Growth: after a later snapshot is added, every record of every earlier genome is
+   byte-identical, except the anchor block date line. No label merges or splits
+   within a spec version (SPEC 7.3).
+3. Incremental equals replay: building snapshot `k` from the founder table of
+   `k - 1` gives the same founder table as a replay of snapshots 1 to `k`.
+4. Late start: a lab that holds only the founder table of snapshot `k` and the
+   founders' profiles gives a private isolate the same label as a lab that has run
+   since snapshot 1.
+5. Two labs with the same snapshot sequence agree. A lab refuses to name against a
+   snapshot that it does not hold.
 
 ---
 

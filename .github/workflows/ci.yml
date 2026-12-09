@@ -51,6 +51,8 @@ jobs:
         run: cargo test --locked --test feedback_m2
       - name: Milestone 3 feedback test
         run: cargo test --locked --test feedback_m3
+      - name: Milestone 4 feedback test
+        run: cargo test --locked --test feedback_m4
       - name: All tests
         run: cargo test --locked
       - uses: actions/setup-python@v5

@@ -62,7 +62,8 @@ badly for *S. pneumoniae* and *Campylobacter*.
 Partition 50,000 to 100,000 public genomes among ten simulated nodes with staggered
 deposition.
 
-Check: identical names from identical index unions; names only ever merge; end-to-end
+Check: identical names from identical index unions; labels never change within a
+spec version (SPEC 7.3); end-to-end
 query latency; candidate set size in a dominant clone such as *Salmonella*
 Enteritidis, where sketch filtering will be least selective.
 
