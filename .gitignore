@@ -40,6 +40,9 @@ data/raw/
 !tests/**/*.tbi
 !tests/**/*.tsv.gz
 
+# small CAST pair tables of the stable-label study (about 120 kB each)
+!analysis/stable_labels/results/pairs_k*.tsv.gz
+
 # analysis working files (regenerated)
 analysis/explore/work/
 analysis/explore/results/**/core.*
