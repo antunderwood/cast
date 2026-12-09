@@ -100,7 +100,15 @@ enum NameCommand {
     /// the next coarser level, if they share at least 90% of the smaller profile's
     /// sites; otherwise it founds a cluster there and at every finer level. Writes
     /// the founder table and one record (JSON line) per genome of the given
-    /// snapshots. With --previous, the table grows and no earlier record changes.
+    /// snapshots. With --previous (and --previous-records), the table grows and
+    /// no earlier record changes. Each record lists, at each level, every
+    /// earlier genome within t (issue 64).
+    ///
+    /// Cost: each genome is compared with every earlier genome of the
+    /// species, so a run over N genomes makes N(N-1)/2 comparisons between
+    /// genomes, and every profile stays in memory. A record lists up to all
+    /// earlier genomes at each level, so its size grows with N, and the size
+    /// of all records together with N^2.
     Build {
         /// Species code (SPEC 7.5), for example SAL.
         #[arg(long)]
@@ -109,10 +117,16 @@ enum NameCommand {
         #[arg(long, required = true, num_args = 1..)]
         snapshots: Vec<PathBuf>,
         /// Founder table of the earlier snapshots, to add the new ones to it.
-        #[arg(long)]
+        #[arg(long, requires = "previous_records")]
         previous: Option<PathBuf>,
+        /// Records of every run up to --previous (all of them): the lists of
+        /// genomes within t need every earlier genome, also those that found
+        /// nowhere and so are not in the table (issue 64).
+        #[arg(long, requires = "previous", num_args = 1..)]
+        previous_records: Vec<PathBuf>,
         /// Folder of profiles named <accession>.castp, for every genome of the
-        /// snapshots and every founder of --previous.
+        /// snapshots and every genome of --previous-records (founders and
+        /// genomes that found nowhere).
         #[arg(long)]
         profiles: PathBuf,
         /// Output founder table.
@@ -139,14 +153,24 @@ enum NameCommand {
     /// <hash> is the first 4 hex digits of the profile hash. Without
     /// --lab and --counter, an isolate that needs a provisional part is refused
     /// and nothing is written. Writes one record (JSON line) per profile, in
-    /// the order given; its accession is the profile file stem.
+    /// the order given; its accession is the profile file stem. Each record
+    /// lists, at each level joined, every public genome of --records within t.
     Assign {
         /// Founder table (record 0013), for example the latest published one.
         #[arg(long)]
         table: PathBuf,
-        /// Folder of the founders' profiles, named <accession>.castp.
+        /// Folder of the profiles of every public genome in --records (founders
+        /// and genomes that found nowhere), named <accession>.castp. Since
+        /// issue 64, a lab that names private isolates needs the founder table,
+        /// all published records and the profiles of every public genome, not
+        /// only of the founders.
         #[arg(long)]
         founders: PathBuf,
+        /// The published records of the runs that made the table (all of
+        /// them): they name every public genome, for the lists of genomes
+        /// within t (issue 64).
+        #[arg(long, required = true, num_args = 1..)]
+        records: Vec<PathBuf>,
         /// Lab code for provisional parts: ASCII letters and digits.
         #[arg(long, requires = "counter")]
         lab: Option<String>,
@@ -173,6 +197,39 @@ enum NameCommand {
         /// Profiles of the private isolates (.castp).
         #[arg(required = true, num_args = 1..)]
         profiles: Vec<PathBuf>,
+    },
+    /// Merged view through bridging genomes (issue 64): merge only, never rename.
+    ///
+    /// At each level, joins the cluster of each genome with the cluster of
+    /// every earlier genome within t listed in its record (union-find). A
+    /// cluster is named by its founder and its number at that level; a group by
+    /// its earliest founder in the order key. Labels do not change. Writes one
+    /// row per founder per level: t, founder, number, group, group_number. With
+    /// --groups and --joins, also writes a chaining report: per group, the
+    /// clusters, the genomes and the longest chain (joins on a shortest path
+    /// between two clusters, counted in joins, not SNPs); per join, the links
+    /// that hold it, the genomes on each side of those links, and "bridge" if
+    /// one side has exactly one genome. The output does not depend on the
+    /// order of the records. Records of `cast name assign` may be given too.
+    /// Prints the number of genomes listed in a within_t list without a record
+    /// of their own (listed_without_record): above 0, the records are not
+    /// complete.
+    Merged {
+        /// Founder table (record 0013) that holds every founder the records name.
+        #[arg(long)]
+        table: PathBuf,
+        /// Records files (JSON lines) of `cast name build` or `cast name assign`.
+        #[arg(long, required = true, num_args = 1..)]
+        records: Vec<PathBuf>,
+        /// Output merged view (TSV).
+        #[arg(short, long)]
+        output: PathBuf,
+        /// Chaining report per group (TSV): clusters, genomes, longest chain.
+        #[arg(long)]
+        groups: Option<PathBuf>,
+        /// Chaining report per join of two clusters (TSV): links, bridge.
+        #[arg(long)]
+        joins: Option<PathBuf>,
     },
     /// Check spoken labels such as "SAL1 t5 140022-4" (SPEC 7.5).
     ///
@@ -380,6 +437,7 @@ fn run() -> Result<()> {
             species,
             snapshots,
             previous,
+            previous_records,
             profiles,
             output,
             records,
@@ -391,13 +449,13 @@ fn run() -> Result<()> {
                 .map(|p| cast::name::read_snapshot(p))
                 .collect::<Result<Vec<_>, _>>()?;
             let previous = previous
-                .map(|p| cast::name::read_founder_table(&p))
+                .map(|p| cast::name_records::read_previous(&p, &previous_records, &species))
                 .transpose()?;
             // Fail before hours of work: every profile file must exist, and the
             // output folders too. Hashes are checked when each profile is read.
             let accessions = previous
                 .iter()
-                .flat_map(|t| t.rows.iter().map(|r| r.accession.as_str()))
+                .flat_map(|(_, g)| g.iter().map(|r| r.accession.as_str()))
                 .chain(
                     lists
                         .iter()
@@ -445,6 +503,7 @@ fn run() -> Result<()> {
         Command::Name(NameCommand::Assign {
             table,
             founders,
+            records,
             lab,
             counter,
             read_platform,
@@ -456,6 +515,7 @@ fn run() -> Result<()> {
             let summary = cast::name_assign::run(&cast::name_assign::Options {
                 table: &table,
                 founders: &founders,
+                records: &records,
                 profiles: &profiles,
                 provisional: lab.as_deref().zip(counter.as_deref()),
                 read_platform: read_platform.as_deref(),
@@ -482,6 +542,24 @@ fn run() -> Result<()> {
                     s.number()
                 )?;
             }
+        }
+        Command::Name(NameCommand::Merged {
+            table,
+            records,
+            output,
+            groups,
+            joins,
+        }) => {
+            let summary = cast::name_merged::run(&cast::name_merged::Options {
+                table: &table,
+                records: &records,
+                output: &output,
+                groups: groups.as_deref(),
+                joins: joins.as_deref(),
+            })?;
+            writeln!(out, "clusters\t{}", summary.clusters)?;
+            writeln!(out, "groups\t{}", summary.groups)?;
+            writeln!(out, "listed_without_record\t{}", summary.unrecorded)?;
         }
     }
     out.flush()?;

@@ -586,3 +586,4 @@ the same rows on 40 of the genomes (780 pairs).
 | `multi.py`, `summarise_multi.py` | Section 5.3: 5 seeds, 3 sizes of change, recompute and fixed band | `multi.json`, `multi_summary.txt` |
 | `multi_calibrated.py` | Section 5.3: the calibrated band | `multi_calibrated.json` |
 | `test_density.py` | Section 5.4: density order inside a snapshot | `density.json` |
+| `merged_view_check.py` | Issue 64: a consistency check of `cast name merged` against `founder_bridges` on the section 5.2 pair table (0 split pairs holds by construction), and the chaining per level (prints a table). Without the 90% `n` rule, so it overstates the chaining | |

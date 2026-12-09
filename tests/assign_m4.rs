@@ -16,8 +16,8 @@ use std::sync::OnceLock;
 
 const ROOT: &str = env!("CARGO_MANIFEST_DIR");
 const PUBLIC: [&str; 10] = ["A", "B", "C", "D", "E", "F", "G", "H", "I", "J"];
-/// Founders of the table of S1 and S2 (README "Labels by hand"): all but I.
-const FOUNDERS: [&str; 9] = ["A", "B", "C", "D", "E", "F", "G", "H", "J"];
+/// Ladder, coarse to fine.
+const LADDER: [u64; 8] = [250, 100, 50, 25, 10, 5, 2, 0];
 const PRIVATE: [&str; 7] = ["K", "L", "M", "N", "O", "Q", "R"];
 
 /// Hand derivation, README "Private isolates": isolate, label, provisional_at
@@ -101,6 +101,92 @@ const HAND: [(&str, &str, Option<u64>, &[(&str, u64)], &[(&str, u64)]); 7] = [
         &[],
         &[("A", 0), ("E", 0), ("B", 400)],
     ),
+];
+
+/// Hand derivation, README "Genomes within t and the merged view" (private
+/// isolates): filtered d to each public genome that passes the 90% rule (B and
+/// E fail it; R fails it against every genome). The list at a level joined is
+/// every one of them within t, in order-key order.
+const PRIVATE_D: [(&str, &[(&str, u64)]); 7] = [
+    (
+        "K",
+        &[
+            ("A", 34),
+            ("C", 4),
+            ("D", 0),
+            ("F", 94),
+            ("G", 79),
+            ("H", 5),
+            ("I", 5),
+            ("J", 37),
+        ],
+    ),
+    (
+        "L",
+        &[
+            ("A", 38),
+            ("C", 8),
+            ("D", 12),
+            ("F", 98),
+            ("G", 83),
+            ("H", 9),
+            ("I", 9),
+            ("J", 41),
+        ],
+    ),
+    (
+        "M",
+        &[
+            ("A", 55),
+            ("C", 85),
+            ("D", 89),
+            ("F", 115),
+            ("G", 100),
+            ("H", 86),
+            ("I", 86),
+            ("J", 58),
+        ],
+    ),
+    (
+        "N",
+        &[
+            ("A", 40),
+            ("C", 70),
+            ("D", 74),
+            ("F", 100),
+            ("G", 85),
+            ("H", 71),
+            ("I", 71),
+            ("J", 43),
+        ],
+    ),
+    (
+        "O",
+        &[
+            ("A", 31),
+            ("C", 1),
+            ("D", 5),
+            ("F", 91),
+            ("G", 76),
+            ("H", 2),
+            ("I", 2),
+            ("J", 34),
+        ],
+    ),
+    (
+        "Q",
+        &[
+            ("A", 33),
+            ("C", 3),
+            ("D", 7),
+            ("F", 92),
+            ("G", 78),
+            ("H", 4),
+            ("I", 4),
+            ("J", 30),
+        ],
+    ),
+    ("R", &[]),
 ];
 
 /// Distances fixed by the slot sets (README "Private isolates"):
@@ -228,11 +314,17 @@ fn build(test: &str, snapshots: &[&str], previous: Option<&Path>) -> PathBuf {
     args.extend(snaps.iter().map(|p| s(p)));
     args.extend(["--profiles", s(public()), "-o", s(&table)]);
     args.extend(["--records", s(&records)]);
-    if let Some(p) = previous {
-        args.extend(["--previous", s(p)]);
+    let prev_records = previous.map(records_of);
+    if let (Some(p), Some(r)) = (previous, &prev_records) {
+        args.extend(["--previous", s(p), "--previous-records", s(r)]);
     }
     cast(&args);
     table
+}
+
+/// The records file that `build` wrote beside a table.
+fn records_of(table: &Path) -> PathBuf {
+    table.with_file_name("records.jsonl")
 }
 
 /// The founder table of S1 and S2 in one run, made once.
@@ -315,8 +407,9 @@ fn assign(test: &str, table: &Path, founders: &Path, extra: &[&str]) -> (PathBuf
     let d = out_dir(test);
     let out = d.join("records.jsonl");
     let ps: Vec<PathBuf> = PRIVATE.iter().map(|g| private(g)).collect();
+    let recs = records_of(table);
     let mut args = vec!["name", "assign", "--table", s(table), "--founders"];
-    args.extend([s(founders), "-o", s(&out)]);
+    args.extend([s(founders), "--records", s(&recs), "-o", s(&out)]);
     args.extend(extra);
     args.extend(ps.iter().map(|p| s(p)));
     let stdout = cast(&args);
@@ -356,6 +449,28 @@ fn labels_match_hand_derivation() {
         let got = pairs(level_text, "{\"t\":", "founder");
         let want: Vec<(String, u64)> = levels.iter().map(|(f, d)| (acc(f), *d)).collect();
         assert_eq!(got, want, "{g} levels (founder, filtered d)");
+        // Genomes within t (issue 64; README "Genomes within t and the merged
+        // view"): at each level joined, every public genome within t.
+        let within: Vec<Vec<(String, u64)>> = level_text
+            .split("{\"t\":")
+            .skip(1)
+            .map(|l| {
+                let list = l.split_once("\"within_t\":[").expect("within_t").1;
+                pairs(list, "{\"accession\":", "accession")
+            })
+            .collect();
+        let dists = PRIVATE_D.iter().find(|(x, _)| *x == g).unwrap().1;
+        let want: Vec<Vec<(String, u64)>> = LADDER[..levels.len()]
+            .iter()
+            .map(|&t| {
+                dists
+                    .iter()
+                    .filter(|(_, d)| *d <= t)
+                    .map(|(h, d)| (acc(h), *d))
+                    .collect()
+            })
+            .collect();
+        assert_eq!(within, want, "{g} within_t");
         let got = pairs(anchor_text, "{\"accession\":", "accession");
         let want: Vec<(String, u64)> = anchors.iter().map(|(f, d)| (acc(f), *d)).collect();
         assert_eq!(got, want, "{g} anchors");
@@ -444,22 +559,22 @@ fn labels_match_hand_derivation() {
     assert_eq!(read(&c), "13\n");
 }
 
-/// Spec issue 57, rule 4: a lab that holds only the table built from S1 then
-/// S2, and the founders' profiles, gives the same records as a lab that built
-/// from S1 and S2 in one run and holds every profile. This shows that a lab
-/// needs only the table and the founder profiles (that the table of two runs
-/// equals the table of one run is shown by tests/feedback_m4.rs). Also: 1 and
-/// 8 threads agree.
+/// Spec issue 57, rule 4: a lab that holds the table built from S1 then S2,
+/// the records of the two runs and the public profiles, gives the same records
+/// as a lab that built from S1 and S2 in one run. Since issue 64 a lab needs
+/// the records and the profiles of every public genome, not only of the
+/// founders: each private isolate is compared with every public genome. (That
+/// the table of two runs equals the table of one run is shown by
+/// tests/feedback_m4.rs.) Also: 1 and 8 threads agree.
 #[test]
 fn late_start_gives_the_same_records() {
     let t1 = build("late_s1", &["S1.tsv"], None);
     let t2 = build("late_s2", &["S2.tsv"], Some(&t1));
     let late = out_dir("late_founders");
-    for g in FOUNDERS {
+    for g in PUBLIC {
         let f = format!("{}.castp", acc(g));
         fs::copy(public().join(&f), late.join(&f)).unwrap();
     }
-    assert!(!late.join(format!("{}.castp", acc("I"))).exists());
     let lab = |test: &str| {
         let c = counter(&out_dir(&format!("{test}_counter")), "1\n");
         [
@@ -475,7 +590,18 @@ fn late_start_gives_the_same_records() {
     let b = lab("b");
     let mut b: Vec<&str> = b.iter().map(String::as_str).collect();
     b.extend(["--threads", "8"]);
-    let (rb, _) = assign("late", &t2, &late, &b);
+    // The late lab holds the records of both runs (issue 64: every public
+    // genome is compared, so it needs them all).
+    let d = out_dir("late_assign");
+    let out = d.join("records.jsonl");
+    let mut args = vec!["name", "assign", "--table", s(&t2), "--founders", s(&late)];
+    let (r1, r2) = (records_of(&t1), records_of(&t2));
+    args.extend(["--records", s(&r1), s(&r2), "-o", s(&out)]);
+    args.extend(b.iter().copied());
+    let ps: Vec<PathBuf> = PRIVATE.iter().map(|g| private(g)).collect();
+    args.extend(ps.iter().map(|p| s(p)));
+    cast(&args);
+    let rb = out;
     assert_eq!(read(&ra), read(&rb), "late start against replay");
 }
 
@@ -496,6 +622,8 @@ fn private_isolates_never_found() {
         s(full_table()),
         "--founders",
         s(public()),
+        "--records",
+        s(&records_of(full_table())),
         "--lab",
         "LABX",
         "--counter",
@@ -531,7 +659,9 @@ fn refusals() {
         let mut a: Vec<String> = ["name", "assign", "--table", s(table), "--founders"]
             .map(String::from)
             .to_vec();
-        a.extend([s(founders).into(), "-o".into(), s(&out).into()]);
+        a.push(s(founders).into());
+        a.extend(["--records".into(), s(&records_of(full_table())).into()]);
+        a.extend(["-o".into(), s(&out).into()]);
         a.extend(extra.iter().map(|x| x.to_string()));
         a.extend(ps.iter().map(|p| s(p).to_string()));
         a
@@ -602,7 +732,7 @@ fn refusals() {
         args(&t, public(), &lab, &[&pk]),
         "founder columns give TST1-L1:3.3.3.4.4",
     );
-    // A founder profile whose hash differs from the table: A is compared first.
+    // A table whose hash of A differs from A's record.
     let a_hash = "3f7bad75e33d7d8d2d0de65efa8ff46f1f0d024e9a3f48a07189aa26ef280bd6";
     let t = edited_table(
         "thash",
@@ -611,11 +741,38 @@ fn refusals() {
     );
     go(
         args(&t, public(), &lab, &[&pk]),
+        "TEST_A.1: the record differs from its row in the founder table",
+    );
+    // A profile file whose hash differs from the table and the records: A's
+    // file holds B's profile. A is compared first.
+    let swapped = out_dir("swapped");
+    for g in PUBLIC {
+        let f = format!("{}.castp", acc(g));
+        fs::copy(public().join(&f), swapped.join(&f)).unwrap();
+    }
+    fs::copy(
+        public().join(format!("{}.castp", acc("B"))),
+        swapped.join(format!("{}.castp", acc("A"))),
+    )
+    .unwrap();
+    go(
+        args(full_table(), &swapped, &lab, &[&pk]),
         "TEST_A.1: profile hash is",
+    );
+    // A public genome that founds nowhere (I) with no profile file: refused
+    // before any distance (issue 64: every public genome is compared).
+    let fi = out_dir("missing_public");
+    for g in PUBLIC.iter().filter(|g| **g != "I") {
+        let f = format!("{}.castp", acc(g));
+        fs::copy(public().join(&f), fi.join(&f)).unwrap();
+    }
+    go(
+        args(full_table(), &fi, &lab, &[&pk]),
+        "TEST_I.1: no founder profile file",
     );
     // A founder with no profile file: refused before any distance.
     let fd = out_dir("missing_founder");
-    for g in FOUNDERS.iter().filter(|g| **g != "J") {
+    for g in PUBLIC.iter().filter(|g| **g != "J") {
         let f = format!("{}.castp", acc(g));
         fs::copy(public().join(&f), fd.join(&f)).unwrap();
     }
@@ -649,6 +806,34 @@ fn refusals() {
         args(full_table(), public(), &lab, &[&as_founder]),
         "isolate TEST_D.1 has the accession of a founder",
     );
+    // A private isolate named like a public genome that founds nowhere.
+    let as_public = d.join("TEST_I.1.castp");
+    fs::copy(&pk, &as_public).unwrap();
+    go(
+        args(full_table(), public(), &lab, &[&as_public]),
+        "isolate TEST_I.1 has the accession of a public genome",
+    );
+    // A record of a private isolate given as a published record.
+    let kd = out_dir("k_record");
+    let k_rec = kd.join("k.jsonl");
+    let recs = records_of(full_table());
+    cast(&[
+        "name",
+        "assign",
+        "--table",
+        s(full_table()),
+        "--founders",
+        s(public()),
+        "--records",
+        s(&recs),
+        "-o",
+        s(&k_rec),
+        s(&pk),
+    ]);
+    let mut a = args(full_table(), public(), &lab, &[&pk]);
+    let at = a.iter().position(|x| x == "--records").unwrap();
+    a.insert(at + 2, s(&k_rec).to_string());
+    go(a, "a record of a private isolate is not a public genome");
 
     assert!(!out.exists(), "a refused run must not write records");
     assert_eq!(read(&c), "1\n", "a refused run must not move the counter");
@@ -667,6 +852,8 @@ fn no_counter_needed_when_no_isolate_would_found() {
         s(full_table()),
         "--founders",
         s(public()),
+        "--records",
+        s(&records_of(full_table())),
         "-o",
         s(&out),
         s(&pk),
@@ -692,6 +879,8 @@ fn a_held_counter_lock_refuses() {
             s(full_table()),
             "--founders",
             s(public()),
+            "--records",
+            s(&records_of(full_table())),
             "--lab",
             "LABX",
             "--counter",
@@ -716,6 +905,8 @@ fn a_held_counter_lock_refuses() {
             s(full_table()),
             "--founders",
             s(public()),
+            "--records",
+            s(&records_of(full_table())),
             "--lab",
             "LABX",
             "--counter",
@@ -743,6 +934,8 @@ fn ont_only_flag() {
         s(full_table()),
         "--founders",
         s(public()),
+        "--records",
+        s(&records_of(full_table())),
         "--read-platform",
         "ont",
         "--ont-only",
@@ -800,6 +993,8 @@ fn assign_of_a_public_genome_matches_its_build_record() {
         s(&table),
         "--founders",
         s(public()),
+        "--records",
+        s(&d.join("build_records.jsonl")),
         "--read-platform",
         "illumina",
         "-o",
