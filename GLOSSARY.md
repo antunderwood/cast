@@ -46,7 +46,8 @@ Project glossary. Agents and humans use these words with exactly these meanings.
 | Leader rule | Assign each genome to the earliest founder within t inside its parent cluster, in INSDC first-public date order | Clustering, single linkage |
 | Anchor | A public genome named in a record with its d and n, used for bounds | Reference |
 | Record | The machine-readable published form: label, founders, d and n per level, anchors, snapshot ID | Profile, entry |
-| Label | The short spoken form, for example SAL1-L12045:3.1.1.2.1 | Address (ambiguous), name |
+| Label | The short form for people, for example SAL1-L12045:33012.91233.140022.201113.320998 (SPEC 7.5) | Address (ambiguous), name |
+| Spoken form | One level of a label read aloud, with a Damm check digit over the level's place and the number, for example SAL1 t5 140022-4 (SPEC 7.5, issue 65) | Label (all levels) |
 | Snapshot | A dated, published list of eligible accessions that fixes label integers | Release, version |
 | Provisional name | P-LABCODE-counter, for a private isolate where it would found a cluster | Private name |
 | Excluded | Lower bound above t plus margin, from public records | Ruled out (informal) |

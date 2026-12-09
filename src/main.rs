@@ -121,6 +121,10 @@ enum NameCommand {
         /// Output records, one JSON object per line.
         #[arg(long)]
         records: PathBuf,
+        /// Also print the spoken form of each numbered level of each label
+        /// (SPEC 7.5), as lines spoken<TAB>accession<TAB>form after the counts.
+        #[arg(long)]
+        spoken: bool,
         /// Threads for the distances. The output is the same for every count.
         #[arg(long, default_value_t = 1, value_parser = clap::value_parser!(u16).range(1..))]
         threads: u16,
@@ -170,6 +174,23 @@ enum NameCommand {
         #[arg(required = true, num_args = 1..)]
         profiles: Vec<PathBuf>,
     },
+    /// Check spoken labels such as "SAL1 t5 140022-4" (SPEC 7.5).
+    ///
+    /// A spoken label names one level of a label: species code and spec major
+    /// version, the level, and the species-wide number of the cluster at that
+    /// level, with a Damm check digit after the `-` over the place of the level
+    /// (t50 = 0 to t0 = 5) and the number. A wrong check digit (a misheard
+    /// level, one misheard digit, or two neighbouring digits swapped) is refused;
+    /// some other errors, such as a dropped digit, can pass. A spec major
+    /// version other than this cast's is refused. Prints the form, species,
+    /// major version, level and number, tab separated. `cast name assign`
+    /// (and `cast name build --spoken`) print the spoken forms of each label
+    /// they give, as lines `spoken<TAB>accession<TAB>form`.
+    Spoken {
+        /// Spoken labels, each in quotes, for example "SAL1 t5 140022-4".
+        #[arg(required = true, num_args = 1..)]
+        forms: Vec<String>,
+    },
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
@@ -189,6 +210,16 @@ fn main() -> Result<()> {
         }
         other => other,
     }
+}
+
+/// One line per numbered level of a label: `spoken`, the isolate, the spoken
+/// form (SPEC 7.5, issue 65).
+fn spoken_lines(isolate: &str, label: &str) -> Result<String> {
+    let mut lines = String::new();
+    for s in cast::spoken::spoken_forms(label)? {
+        lines.push_str(&format!("spoken\t{isolate}\t{s}\n"));
+    }
+    Ok(lines)
 }
 
 fn run() -> Result<()> {
@@ -352,6 +383,7 @@ fn run() -> Result<()> {
             profiles,
             output,
             records,
+            spoken,
             threads,
         }) => {
             let lists = snapshots
@@ -393,12 +425,22 @@ fn run() -> Result<()> {
             };
             let (table, recs) =
                 cast::name::build(&species, previous, &lists, &load, threads as usize)?;
+            // Spoken forms before any file is written: a label they cannot read
+            // stops the run with nothing on disk.
+            let spoken = if spoken {
+                recs.iter()
+                    .map(|r| spoken_lines(&r.accession, &r.label))
+                    .collect::<Result<String>>()?
+            } else {
+                String::new()
+            };
             // Records first: the table is the state a later run builds on, so it
             // is written only when the records are on disk.
             cast::name::write_records(&records, &recs)?;
             cast::name::write_founder_table(&output, &table)?;
             writeln!(out, "genomes\t{}", recs.len())?;
             writeln!(out, "founders\t{}", table.rows.len())?;
+            out.write_all(spoken.as_bytes())?;
         }
         Command::Name(NameCommand::Assign {
             table,
@@ -423,6 +465,23 @@ fn run() -> Result<()> {
             })?;
             writeln!(out, "isolates\t{}", summary.isolates)?;
             writeln!(out, "provisional\t{}", summary.provisional)?;
+            for (isolate, label) in &summary.labels {
+                out.write_all(spoken_lines(isolate, label)?.as_bytes())?;
+            }
+        }
+        Command::Name(NameCommand::Spoken { forms }) => {
+            for f in &forms {
+                let s = cast::spoken::parse_spoken(f)?;
+                writeln!(
+                    out,
+                    "{}\t{}\t{}\t{}\t{}",
+                    s,
+                    s.species(),
+                    s.major(),
+                    s.t(),
+                    s.number()
+                )?;
+            }
         }
     }
     out.flush()?;
