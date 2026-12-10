@@ -42,7 +42,8 @@ The founder table did not change.
 
 Profiles of spec version `cast:1-dev.1`. The output is the same with `--threads` 1, 3
 and 8, and when S2 is added in a second run with `--previous` (the feedback test
-checks both).
+checks both). It is also the same with each `--max-profiles-in-memory` from 2 up
+(issue 71; `tests/name_memory.rs`).
 
 ## Simulated set: second implementation and report (issue 62)
 

@@ -31,6 +31,16 @@
 # scripts/name_reference.py (a second implementation of SPEC 7.3) into SIM_DIR/name;
 # tests/parity_name.rs checks the founder tables and labels are identical
 # (tolerance 0) and prints the boundary split and chaining report.
+#
+# Then bounded memory (issue 71): `cast name build` again on the same snapshots
+# with --max-profiles-in-memory 2 (1 thread) and 7 (8 threads);
+# tests/parity_name.rs checks that the outputs are the bytes of the build without
+# a limit. Where GNU time is installed (/usr/bin/time -v), each of the three
+# builds writes its peak memory and wall time to SIM_DIR/name/time_<tag>.txt,
+# and the script prints them; without GNU time it prints a warning and goes on.
+# With CAST_OLD_BIN set to another cast binary (for example one built from an
+# earlier commit), the script also builds the simulated set with it and stops
+# if its founder table or records differ from those of this build by one byte.
 set -euo pipefail
 
 root="$(cd "$(dirname "$0")/.." && pwd)"
@@ -141,9 +151,47 @@ for p in "$sim"/castp/*@labA.castp; do
     ln -s "$p" "$sim/name/profiles/TST_$name.1.castp"
 done
 target/release/cast dist "$sim"/castp/*@labA.castp >"$sim/name/dist.tsv"
-target/release/cast name build --species TST --snapshots "$sim"/name/S{1,2,3}.tsv \
+# Run a command; with GNU time, write its report (peak memory, wall time) to $1.
+timed() {
+    local report="$1"
+    shift
+    if /usr/bin/time -v true >/dev/null 2>&1; then
+        /usr/bin/time -v -o "$report" "$@"
+    else
+        echo "warning: GNU time (/usr/bin/time -v) not found; peak memory of $report is not measured" >&2
+        "$@"
+    fi
+}
+timed "$sim/name/time_default.txt" \
+    target/release/cast name build --species TST --snapshots "$sim"/name/S{1,2,3}.tsv \
     --profiles "$sim/name/profiles" -o "$sim/name/rust_table.tsv" \
     --records "$sim/name/rust_records.jsonl" >&2
+# Bounded memory (issue 71): tag m<limit>_t<threads>.
+for cfg in "2 1" "7 8"; do
+    read -r limit threads <<<"$cfg"
+    tag="m${limit}_t${threads}"
+    timed "$sim/name/time_$tag.txt" \
+        target/release/cast name build --species TST --snapshots "$sim"/name/S{1,2,3}.tsv \
+        --profiles "$sim/name/profiles" -o "$sim/name/rust_table_$tag.tsv" \
+        --records "$sim/name/rust_records_$tag.jsonl" \
+        --max-profiles-in-memory "$limit" --threads "$threads" >&2
+done
+# The same build with another binary (CAST_OLD_BIN), compared byte for byte.
+if [[ -n "${CAST_OLD_BIN:-}" ]]; then
+    timed "$sim/name/time_old.txt" \
+        "$CAST_OLD_BIN" name build --species TST --snapshots "$sim"/name/S{1,2,3}.tsv \
+        --profiles "$sim/name/profiles" -o "$sim/name/old_table.tsv" \
+        --records "$sim/name/old_records.jsonl" >&2
+    cmp "$sim/name/old_table.tsv" "$sim/name/rust_table.tsv"
+    cmp "$sim/name/old_records.jsonl" "$sim/name/rust_records.jsonl"
+    echo "name build: CAST_OLD_BIN gives the same founder table and records, byte for byte" >&2
+fi
+for tag in default m2_t1 m7_t8 old; do
+    if [[ -f "$sim/name/time_$tag.txt" ]]; then
+        grep -E "Maximum resident set size|Elapsed \(wall clock\)" "$sim/name/time_$tag.txt" |
+            sed "s/^[[:space:]]*/name build $tag: /" >&2
+    fi
+done
 python3 scripts/name_reference.py --species TST --dist "$sim/name/dist.tsv" \
     --sites "$sim/name/sites.tsv" --table "$sim/name/python_table.tsv" \
     --labels "$sim/name/python_labels.tsv" --report "$sim/name/python_report.tsv" \

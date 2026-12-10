@@ -15,19 +15,25 @@
 //! public genome (founders and genomes that found nowhere), and compares the
 //! isolate with each of them: it needs the profile of every public genome.
 //!
+//! Memory (issue 71): the isolates are taken in blocks of
+//! `max_profiles - 1`, and every public genome is read once per block, in
+//! windows of the places the block leaves free, as `cast name build` does ([`crate::name::build`]). The output does
+//! not depend on the limit.
+//!
 //! [`run`] is the whole command: it reads and checks the inputs, takes the
 //! counter lock, names the isolates and writes the counter and the records.
 
 use crate::name::{
-    anchors, check_spec, check_table, is_token, name_one, read_founder_table, spec_major,
-    within_t_genomes, write_atomic, write_records, Compare, FounderTable, NameError, Naming,
-    PrivateMark, PublicGenome, Record, State, LADDER, T50,
+    anchors, check_spec, check_table, compare_columns, is_token, name_one, read_founder_table,
+    spec_major, within_t_genomes, write_atomic, write_records, Compare, FounderTable, NameError,
+    Naming, PrivateMark, PublicGenome, Record, Resources, State, LADDER, T50,
 };
 use crate::profile::Profile;
-use crate::recomb::FilterParams;
+use crate::recomb::{FilterParams, FilteredComparison};
 use std::collections::{HashMap, HashSet};
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 /// Mask statement written into every record made by `assign` (SPEC 7.2).
 pub const PRIVATE_MASK_STATEMENT: &str =
@@ -57,6 +63,9 @@ pub struct Options<'a> {
     /// Output records, JSON lines.
     pub output: &'a Path,
     pub threads: usize,
+    /// At most this many profiles in memory at once (issue 71), 2 or more;
+    /// `None`: every isolate is held at once.
+    pub max_profiles: Option<usize>,
 }
 
 /// What a run did.
@@ -68,12 +77,47 @@ pub struct Summary {
     pub provisional: u64,
     /// (isolate, label) of each record, in the order written.
     pub labels: Vec<(String, String)>,
+    /// Profile files read (issue 71): each isolate twice, and every public
+    /// genome once for each block of isolates (SPEC 7.9).
+    pub profile_reads: u64,
 }
 
-/// One private isolate: its name (the profile file stem) and its profile.
+/// One private isolate: its name (the profile file stem), its profile file and
+/// the hash of the profile read at the start of the run. The profile is read
+/// again when its block is compared (issue 71); the hash must not change.
 struct Isolate {
     name: String,
-    profile: Profile,
+    path: PathBuf,
+    hash: String,
+}
+
+impl Isolate {
+    /// Read the profile of the isolate: a supported spec version (the reader
+    /// refuses an unknown one; this refuses a known one that is not this
+    /// build's).
+    fn read(name: &str, path: &Path, reads: &AtomicU64) -> Result<Profile, NameError> {
+        reads.fetch_add(1, Ordering::Relaxed);
+        let profile = crate::read_profile(path).map_err(|source| NameError::Profile {
+            accession: name.to_string(),
+            source,
+        })?;
+        check_spec(format!("profile of {name}"), profile.spec_version())?;
+        Ok(profile)
+    }
+    /// Read the profile again, and refuse it if its hash changed since the
+    /// start of the run.
+    fn read_again(&self, reads: &AtomicU64) -> Result<Profile, NameError> {
+        let profile = Self::read(&self.name, &self.path, reads)?;
+        let h = profile.hash();
+        if h != self.hash {
+            return Err(NameError::HashMismatch {
+                accession: self.name.clone(),
+                found: h,
+                expected: self.hash.clone(),
+            });
+        }
+        Ok(profile)
+    }
 }
 
 /// Where provisional parts come from: the lab code and the next counter value.
@@ -158,15 +202,21 @@ impl Drop for CounterLock {
 
 /// Run `cast name assign` (SPEC 7.3 steps 2 and 3, SPEC 7.5, record 0013).
 ///
-/// Every check that needs no distance comes first: the table (species, spec
-/// version, ladder), the lab code, the isolate names (one word, not twice, not
-/// a founder's accession), a profile file for every founder, the output folder
-/// and the spec version of the private profiles. Then, if a counter is given,
+/// Every check that needs no distance comes first: the limit on the profiles
+/// in memory, the table (species, spec version, ladder), the lab code, the
+/// isolate names (one word, not twice, not a founder's accession), a profile
+/// file for every founder, the output folder and the spec version of the
+/// private profiles (each read once and dropped). Then, if a counter is given,
 /// it takes `<counter>.lock` for the whole read, name and write span, reads the
 /// counter, names the isolates, writes the counter back and then the records.
 /// The counter is written first: if the records then fail to write, numbers
 /// are skipped, never given twice. Nothing is written if a check fails.
 pub fn run(o: &Options) -> Result<Summary, NameError> {
+    Resources {
+        threads: o.threads,
+        max_profiles: o.max_profiles,
+    }
+    .check()?;
     let table = read_founder_table(o.table)?;
     check_table(&table, None)?;
     if let Some((lab, _)) = o.provisional {
@@ -211,18 +261,19 @@ pub fn run(o: &Options) -> Result<Summary, NameError> {
             path: o.output.to_path_buf(),
         });
     }
+    let reads = AtomicU64::new(0);
     let mut isolates = Vec::with_capacity(names.len());
     for (name, p) in names.into_iter().zip(o.profiles) {
-        let profile = crate::read_profile(p).map_err(|source| NameError::Profile {
-            accession: name.clone(),
-            source,
-        })?;
-        // The reader refuses an unknown spec version; this refuses a known one
-        // that is not this build's.
-        check_spec(format!("profile of {name}"), profile.spec_version())?;
-        isolates.push(Isolate { name, profile });
+        // One profile at a time: read, checked, hashed and dropped.
+        let hash = Isolate::read(&name, p, &reads)?.hash();
+        isolates.push(Isolate {
+            name,
+            path: p.clone(),
+            hash,
+        });
     }
     let load = |acc: &str| {
+        reads.fetch_add(1, Ordering::Relaxed);
         crate::read_profile(&o.founders.join(format!("{acc}.castp"))).map_err(|source| {
             NameError::Profile {
                 accession: acc.to_string(),
@@ -231,12 +282,13 @@ pub fn run(o: &Options) -> Result<Summary, NameError> {
         })
     };
     let Some((lab, counter)) = o.provisional else {
-        let (records, _) = assign(table, &public, &isolates, &load, None, o)?;
+        let (records, _) = assign(table, &public, &isolates, &load, &reads, None, o)?;
         write_records(o.output, &records)?;
         return Ok(Summary {
             isolates: records.len(),
             provisional: 0,
             labels: labels_of(&records),
+            profile_reads: reads.load(Ordering::Relaxed),
         });
     };
     let _lock = CounterLock::take(counter)?;
@@ -246,7 +298,7 @@ pub fn run(o: &Options) -> Result<Summary, NameError> {
         counter,
         next: first,
     };
-    let (records, next) = assign(table, &public, &isolates, &load, Some(&p), o)?;
+    let (records, next) = assign(table, &public, &isolates, &load, &reads, Some(&p), o)?;
     if next != first {
         write_counter(counter, next)?;
     }
@@ -255,6 +307,7 @@ pub fn run(o: &Options) -> Result<Summary, NameError> {
         isolates: records.len(),
         provisional: next - first,
         labels: labels_of(&records),
+        profile_reads: reads.load(Ordering::Relaxed),
     })
 }
 
@@ -299,27 +352,39 @@ fn private_label(
 ///
 /// `load` reads the profile of a public genome by accession; its hash and
 /// spec version are checked against the table or the records. `public` holds
-/// every public genome of the records, in order-key order (issue 64). Isolates are named in the order
-/// given, each against the table only: an isolate never founds, so it is never
-/// a candidate for a later one (spec issue 57, rule 10). An isolate that would
-/// found takes the next counter value of `provisional`; without it, the run is
-/// refused. Returns one record per isolate, in the order given, and the next
-/// counter value (the first one if no isolate took one, 0 without a counter).
+/// every public genome of the records, in order-key order (issue 64). Isolates
+/// are named in the order given, each against the table only: an isolate
+/// never founds, so it is never a candidate for a later one (spec issue 57,
+/// rule 10). An isolate that would found takes the next counter value of
+/// `provisional`; without it, the run is refused. Returns one record per
+/// isolate, in the order given, and the next counter value (the first one if
+/// no isolate took one, 0 without a counter).
+///
+/// Memory (issue 71): the isolates are taken in blocks of `o.max_profiles - 1`
+/// (all of them without a limit). The profiles of a block are read, every
+/// public genome is read once, in windows, and compared with each of them,
+/// and the block is dropped. Then each isolate of the block is named from
+/// those distances and the site counts.
 fn assign(
     table: FounderTable,
     public: &[PublicGenome],
     isolates: &[Isolate],
     load: &dyn Fn(&str) -> Result<Profile, NameError>,
+    reads: &AtomicU64,
     provisional: Option<&Provisional>,
     o: &Options,
 ) -> Result<(Vec<Record>, u64), NameError> {
+    let res = Resources {
+        threads: o.threads,
+        max_profiles: o.max_profiles,
+    };
+    res.check()?;
     let spec_version = crate::SPEC_VERSION.to_string();
     let species = table.species.clone();
     let (state, snapshots) = State::from_table(table, &species, &spec_version)?;
     // The isolate is named against the latest snapshot of the table (SPEC 7.6).
     let snapshot_id = snapshots.last().cloned().unwrap_or_default();
     let mut next = provisional.map_or(0, |p| p.next);
-    let mut cache: HashMap<String, Profile> = HashMap::new();
     let params = FilterParams::default();
     let cx = Compare {
         load,
@@ -327,66 +392,96 @@ fn assign(
         params: &params,
         threads: o.threads,
     };
+    // Every founder has a record (`read_public_records`), so it is in `public`.
+    let index_of: HashMap<&str, usize> = public
+        .iter()
+        .enumerate()
+        .map(|(i, g)| (g.accession.as_str(), i))
+        .collect();
+    // Site count of each public genome, filled when it is first read.
+    let mut sites: Vec<usize> = Vec::with_capacity(public.len());
     let mut records = Vec::with_capacity(isolates.len());
-    for i in isolates {
-        let Naming {
-            founders,
-            mut levels,
-            compared,
-            founds_at,
-            done,
-        } = name_one(&state, &i.profile, &mut cache, &cx)?;
-        // Genomes within t (issue 64): every public genome of the records,
-        // at the levels the isolate joined.
-        let within = within_t_genomes(&i.profile, public, &mut cache, &cx, &done)?;
-        for (l, w) in levels.iter_mut().zip(within) {
-            l.within_t = w;
+    for block in isolates.chunks(res.block(isolates.len())) {
+        let rows = block
+            .iter()
+            .map(|i| i.read_again(reads))
+            .collect::<Result<Vec<Profile>, NameError>>()?;
+        let mut dist: Vec<Vec<FilteredComparison>> = (0..rows.len())
+            .map(|_| Vec::with_capacity(public.len()))
+            .collect();
+        let window = res.window(rows.len());
+        compare_columns(&rows, public, window, &mut sites, &mut dist, &cx)?;
+        let own_sites: Vec<usize> = rows.iter().map(|p| p.sites().len()).collect();
+        drop(rows);
+        for (m, i) in block.iter().enumerate() {
+            let Naming {
+                founders,
+                mut levels,
+                compared,
+                founds_at,
+            } = {
+                let pair = |r: usize| {
+                    let acc = state.rows[r].accession.as_str();
+                    let k = *index_of.get(acc).ok_or_else(|| {
+                        NameError::Records(format!(
+                            "founder {acc} of the founder table has no record"
+                        ))
+                    })?;
+                    Ok((dist[m][k], sites[k]))
+                };
+                name_one(&state, own_sites[m], &pair)?
+            };
+            // Genomes within t (issue 64): every public genome of the records,
+            // at the levels the isolate joined.
+            let within = within_t_genomes(own_sites[m], public, &dist[m], &sites);
+            for (l, w) in levels.iter_mut().zip(within) {
+                l.within_t = w;
+            }
+            let part = match (founds_at, provisional) {
+                (None, _) => None,
+                (Some(_), Some(p)) => {
+                    let part = format!("P-{}-{}-{}", p.lab, next, &i.hash[..HASH_TAG]);
+                    next = next.checked_add(1).ok_or_else(|| NameError::Counter {
+                        path: p.counter.to_path_buf(),
+                        reason: format!("{next} is the largest value; it cannot be increased"),
+                    })?;
+                    Some(part)
+                }
+                (Some(level), None) => {
+                    return Err(NameError::NeedsProvisional {
+                        isolate: i.name.clone(),
+                        t: LADDER[level],
+                    })
+                }
+            };
+            let joined = founds_at.unwrap_or(LADDER.len());
+            let label = private_label(
+                &state,
+                &species,
+                &spec_version,
+                &founders,
+                joined,
+                part.as_deref(),
+            );
+            records.push(Record {
+                spec_version: spec_version.clone(),
+                species: species.clone(),
+                snapshot_id: snapshot_id.clone(),
+                label,
+                accession: i.name.clone(),
+                private: Some(PrivateMark {
+                    provisional_at: founds_at.map(|l| LADDER[l]),
+                    ont_only: o.ont_only,
+                }),
+                profile_hash: i.hash.clone(),
+                first_public_date: None,
+                read_platform: o.read_platform.map(str::to_string),
+                mask: PRIVATE_MASK_STATEMENT.to_string(),
+                levels,
+                anchors_snapshot_id: snapshot_id.clone(),
+                anchors: anchors(&state, compared),
+            });
         }
-        let hash = i.profile.hash();
-        let part = match (founds_at, provisional) {
-            (None, _) => None,
-            (Some(_), Some(p)) => {
-                let part = format!("P-{}-{}-{}", p.lab, next, &hash[..HASH_TAG]);
-                next = next.checked_add(1).ok_or_else(|| NameError::Counter {
-                    path: p.counter.to_path_buf(),
-                    reason: format!("{next} is the largest value; it cannot be increased"),
-                })?;
-                Some(part)
-            }
-            (Some(level), None) => {
-                return Err(NameError::NeedsProvisional {
-                    isolate: i.name.clone(),
-                    t: LADDER[level],
-                })
-            }
-        };
-        let joined = founds_at.unwrap_or(LADDER.len());
-        let label = private_label(
-            &state,
-            &species,
-            &spec_version,
-            &founders,
-            joined,
-            part.as_deref(),
-        );
-        records.push(Record {
-            spec_version: spec_version.clone(),
-            species: species.clone(),
-            snapshot_id: snapshot_id.clone(),
-            label,
-            accession: i.name.clone(),
-            private: Some(PrivateMark {
-                provisional_at: founds_at.map(|l| LADDER[l]),
-                ont_only: o.ont_only,
-            }),
-            profile_hash: hash,
-            first_public_date: None,
-            read_platform: o.read_platform.map(str::to_string),
-            mask: PRIVATE_MASK_STATEMENT.to_string(),
-            levels,
-            anchors_snapshot_id: snapshot_id.clone(),
-            anchors: anchors(&state, compared),
-        });
     }
     Ok((records, next))
 }

@@ -105,10 +105,12 @@ enum NameCommand {
     /// earlier genome within t (issue 64).
     ///
     /// Cost: each genome is compared with every earlier genome of the
-    /// species, so a run over N genomes makes N(N-1)/2 comparisons between
-    /// genomes, and every profile stays in memory. A record lists up to all
-    /// earlier genomes at each level, so its size grows with N, and the size
-    /// of all records together with N^2.
+    /// species, so a run over G genomes makes G(G-1)/2 comparisons between
+    /// genomes, plus one for each new genome with itself, whatever the limit
+    /// on memory. A record lists up to all earlier
+    /// genomes at each level, so its size grows with G, and the size of all
+    /// records together with G^2. All records are held in memory until they
+    /// are written. For the profiles in memory, see --max-profiles-in-memory.
     Build {
         /// Species code (SPEC 7.5), for example SAL.
         #[arg(long)]
@@ -142,6 +144,27 @@ enum NameCommand {
         /// Threads for the distances. The output is the same for every count.
         #[arg(long, default_value_t = 1, value_parser = clap::value_parser!(u16).range(1..))]
         threads: u16,
+        /// Hold at most N profiles in memory at once (N is a count of
+        /// profiles, 2 or more; issue 71). The output is the same for every N.
+        /// There is no default limit: without this option the run holds all
+        /// new profiles at once, so a large run must give it. The run first
+        /// reads each new profile once to check its hash. Then it names the
+        /// genomes in blocks of N - 1: it reads the profiles of a block, then
+        /// reads the earlier genomes in windows of the places the block leaves
+        /// free, and compares each with the whole block. Memory: N profiles of
+        /// 24 bytes per site each, plus the working memory of the profile that
+        /// is read and of each comparison that runs (one per thread; one
+        /// comparison needs more than one profile of working memory, see SPEC
+        /// 7.9), the distances of one block and all records. Threads above the
+        /// pairs of one step (block times window, or the pairs inside a block)
+        /// do not help; with N = 2 the run compares one pair at a time. Time:
+        /// G(G-1)/2 comparisons for G genomes, plus one for each new genome
+        /// with itself, whatever N. For M new genomes after P earlier ones,
+        /// with b = N - 1 and B = ceil(M / b) blocks, a run reads
+        /// 2 M + B P + b B (B - 1) / 2 profiles, and each read checks the
+        /// profile hash again.
+        #[arg(long, value_name = "N", value_parser = clap::value_parser!(u64).range(2..))]
+        max_profiles_in_memory: Option<u64>,
     },
     /// Label private isolates against a founder table (SPEC 7.3 steps 2 and 3).
     ///
@@ -194,6 +217,23 @@ enum NameCommand {
         /// Threads for the distances. The output is the same for every count.
         #[arg(long, default_value_t = 1, value_parser = clap::value_parser!(u16).range(1..))]
         threads: u16,
+        /// Hold at most N profiles in memory at once (N is a count of
+        /// profiles, 2 or more; issue 71). The output is the same for every N.
+        /// There is no default limit: without this option the run holds all
+        /// isolates at once. The run names the isolates in blocks of N - 1,
+        /// and reads the public genomes in windows of the places the block
+        /// leaves free, once for each block. Memory: N profiles of 24 bytes per
+        /// site each, plus the working memory of the profile that is read and
+        /// of each comparison that runs (one per thread; one comparison needs
+        /// more than one profile of working memory, see SPEC 7.9), the
+        /// distances of one block and all records. Threads above the pairs of
+        /// one step (isolates of the block times window) do not help. Time:
+        /// each isolate is compared with every public genome, whatever N. For
+        /// K isolates and P public genomes, with B = ceil(K / (N - 1)) blocks,
+        /// a run reads 2 K + B P profiles: it reads each isolate once for the
+        /// checks before any distance, and again in its block.
+        #[arg(long, value_name = "N", value_parser = clap::value_parser!(u64).range(2..))]
+        max_profiles_in_memory: Option<u64>,
         /// Profiles of the private isolates (.castp).
         #[arg(required = true, num_args = 1..)]
         profiles: Vec<PathBuf>,
@@ -277,6 +317,11 @@ fn spoken_lines(isolate: &str, label: &str) -> Result<String> {
         lines.push_str(&format!("spoken\t{isolate}\t{s}\n"));
     }
     Ok(lines)
+}
+
+/// `--max-profiles-in-memory` as a count this machine can hold.
+fn profiles_limit(n: u64) -> Result<usize> {
+    usize::try_from(n).with_context(|| format!("--max-profiles-in-memory {n} is too large"))
 }
 
 fn run() -> Result<()> {
@@ -443,6 +488,7 @@ fn run() -> Result<()> {
             records,
             spoken,
             threads,
+            max_profiles_in_memory,
         }) => {
             let lists = snapshots
                 .iter()
@@ -481,8 +527,11 @@ fn run() -> Result<()> {
                     }
                 })
             };
-            let (table, recs) =
-                cast::name::build(&species, previous, &lists, &load, threads as usize)?;
+            let res = cast::name::Resources {
+                threads: threads as usize,
+                max_profiles: max_profiles_in_memory.map(profiles_limit).transpose()?,
+            };
+            let (table, recs) = cast::name::build(&species, previous, &lists, &load, res)?;
             // Spoken forms before any file is written: a label they cannot read
             // stops the run with nothing on disk.
             let spoken = if spoken {
@@ -510,6 +559,7 @@ fn run() -> Result<()> {
             ont_only,
             output,
             threads,
+            max_profiles_in_memory,
             profiles,
         }) => {
             let summary = cast::name_assign::run(&cast::name_assign::Options {
@@ -522,6 +572,7 @@ fn run() -> Result<()> {
                 ont_only,
                 output: &output,
                 threads: threads as usize,
+                max_profiles: max_profiles_in_memory.map(profiles_limit).transpose()?,
             })?;
             writeln!(out, "isolates\t{}", summary.isolates)?;
             writeln!(out, "provisional\t{}", summary.provisional)?;
