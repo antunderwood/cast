@@ -19,6 +19,9 @@
 //! - rule 7: every `d` and `n` in a record equals `cast::filtered_distance` on
 //!   the two profiles;
 //! - rule 11: 1 and 8 threads give the same bytes;
+//! - issue 71: a limit on the profiles in memory (from the smallest, 2, to more
+//!   than the run holds) gives the same bytes, also from a previous table, and
+//!   the build reads the number of profiles that SPEC 7.9 gives;
 //! - the anchors are exactly the 3 nearest founders compared while naming, by
 //!   filtered `d`, then by order key (SPEC 7.4);
 //! - the genomes within `t` of each level (issue 64) are exactly those that a
@@ -45,7 +48,7 @@
 use cast::name::PublicGenome;
 use cast::name::{
     build, founder_table_text, read_founder_table, read_snapshot, record_json, write_founder_table,
-    FounderTable, NameError, Record, Snapshot, SnapshotGenome, LADDER,
+    FounderTable, NameError, Record, Resources, Snapshot, SnapshotGenome, LADDER,
 };
 use cast::name_merged::{merge, read_record_links};
 use cast::name_records::read_public_records;
@@ -232,16 +235,48 @@ fn load(acc: &str) -> Result<Profile, NameError> {
     Ok(genome(acc).profile.clone())
 }
 
-/// `build`, then the founder table and the records as text.
+/// `build` with no limit on the profiles in memory, then the founder table
+/// and the records as text.
 fn run(
     previous: Option<(FounderTable, Vec<PublicGenome>)>,
     snapshots: &[Snapshot],
     threads: usize,
 ) -> (FounderTable, Vec<Record>, String, Vec<String>) {
-    let (table, records) = build(SPECIES, previous, snapshots, &load, threads).unwrap();
+    let res = Resources {
+        threads,
+        max_profiles: None,
+    };
+    let (table, records, text, lines, _) = run_with(previous, snapshots, res);
+    (table, records, text, lines)
+}
+
+/// `build` with `res`, then the founder table and the records as text, and
+/// the number of profiles that the build read.
+fn run_with(
+    previous: Option<(FounderTable, Vec<PublicGenome>)>,
+    snapshots: &[Snapshot],
+    res: Resources,
+) -> (FounderTable, Vec<Record>, String, Vec<String>, usize) {
+    let reads = AtomicUsize::new(0);
+    let counted = |acc: &str| {
+        reads.fetch_add(1, Ordering::Relaxed);
+        load(acc)
+    };
+    let (table, records) = build(SPECIES, previous, snapshots, &counted, res).unwrap();
     let text = founder_table_text(&table);
     let lines = records.iter().map(record_json).collect();
-    (table, records, text, lines)
+    (table, records, text, lines, reads.into_inner())
+}
+
+/// Profile reads of a build that names `m` genomes after `p` earlier ones with
+/// at most `limit` profiles in memory (SPEC 7.9), written out again here:
+/// blocks of `limit - 1` genomes (all `m` without a limit); each new genome
+/// is read once for the hash check and once in its block, and each block
+/// reads every genome before it once.
+fn expected_reads(m: usize, p: usize, limit: Option<usize>) -> usize {
+    let b = limit.map_or(m.max(1), |l| l - 1);
+    let starts = (0..m).step_by(b);
+    2 * m + starts.map(|start| p + start).sum::<usize>()
 }
 
 /// Rows of a founder table text: every line after the column line.
@@ -866,5 +901,56 @@ proptest! {
         let (_, _, t8, l8) = run(None, &snaps, 8);
         prop_assert_eq!(t8, text);
         prop_assert_eq!(l8, lines);
+    }
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig {
+        cases: 8,
+        failure_persistence: None,
+        max_shrink_iters: 64,
+        ..ProptestConfig::default()
+    })]
+
+    /// Issue 71: a limit on the profiles in memory never changes the output.
+    /// The smallest limit (2), a drawn limit, and a limit above the number of
+    /// genomes, each with 1 and 8 threads, give the bytes of a build without a
+    /// limit. A run from the previous table at a drawn split point, under a
+    /// limit, gives the table of one run, and the records of the two runs
+    /// together are the records of one run. Each build reads the number of
+    /// profiles that SPEC 7.9 gives.
+    #[test]
+    fn issue71_memory_limit_keeps_bytes(
+        s in scenario(4, 24),
+        limit in 3usize..12,
+        split in any::<prop::sample::Index>(),
+    ) {
+        let snaps = snapshots_of(&s, None);
+        let m = s.genomes.len();
+        let (_, _, text, lines) = run(None, &snaps, 1);
+        for max_profiles in [Some(2), Some(limit), Some(m + 1), None] {
+            for threads in [1, 8] {
+                let res = Resources { threads, max_profiles };
+                let (_, _, t, l, reads) = run_with(None, &snaps, res);
+                prop_assert_eq!(&t, &text, "founder table, {:?}", res);
+                prop_assert_eq!(&l, &lines, "records, {:?}", res);
+                prop_assert_eq!(reads, expected_reads(m, 0, max_profiles), "reads, {:?}", res);
+            }
+        }
+        if snaps.len() > 1 {
+            let k = 1 + split.index(snaps.len() - 1);
+            for max_profiles in [Some(2), Some(limit)] {
+                let first_res = Resources { threads: 8, max_profiles };
+                let (first, _, _, first_lines, _) = run_with(None, &snaps[..k], first_res);
+                let prev = previous_of(&first, &first_lines);
+                let p = prev.1.len();
+                let res = Resources { threads: 1, max_profiles };
+                let (_, _, t, rest, reads) = run_with(Some(prev), &snaps[k..], res);
+                prop_assert_eq!(&t, &text, "table after a split at {}, {:?}", k, res);
+                let joined: Vec<String> = first_lines.into_iter().chain(rest).collect();
+                prop_assert_eq!(&joined, &lines, "records of two runs, split at {}", k);
+                prop_assert_eq!(reads, expected_reads(m - p, p, max_profiles), "reads, {:?}", res);
+            }
+        }
     }
 }

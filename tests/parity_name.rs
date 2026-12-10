@@ -13,7 +13,10 @@
 //!    is seen.
 //! 2. For every genome, the Rust record has the label and the founder at each
 //!    level that the Python labels give, in the same order.
-//! 3. A report, not a gate: boundary splits (over all pairs within t, and over
+//! 3. Issue 71: the builds with at most 2 profiles in memory (1 thread) and at
+//!    most 7 (8 threads) give the bytes of the build without a limit. The peak
+//!    memory of each build is printed when GNU time measured it.
+//! 4. A report, not a gate: boundary splits (over all pairs within t, and over
 //!    those that also pass the 90% n rule) and the largest filtered d inside one
 //!    cluster, per level, for the leader rule, for single linkage (`poc/cast.py`
 //!    `priority_names`) and for single linkage whose links also need the n rule,
@@ -143,4 +146,42 @@ fn boundary_split_and_chaining_report() {
         &recorded,
         "python report vs tests/expected/m4/sim_name_report.tsv",
     );
+}
+
+/// Issue 71: scripts/run_parity.sh builds the simulated set again with at most
+/// 2 profiles in memory and 1 thread (`m2_t1`), and with at most 7 and 8
+/// threads (`m7_t8`). The founder table and the records must be the bytes of
+/// the build without a limit (tolerance 0). Prints the peak memory (maximum
+/// resident set size) and the wall time of the three builds, where
+/// /usr/bin/time -v measured them (report, not a gate).
+#[test]
+#[ignore = "needs the simulated set: scripts/run_parity.sh"]
+fn bounded_memory_builds_are_byte_identical() {
+    let d = name_dir();
+    let table = read(&d.join("rust_table.tsv"));
+    let records = read(&d.join("rust_records.jsonl"));
+    for tag in ["m2_t1", "m7_t8"] {
+        assert_same_text(
+            &read(&d.join(format!("rust_table_{tag}.tsv"))),
+            &table,
+            &format!("founder table {tag} vs no limit"),
+        );
+        assert_same_text(
+            &read(&d.join(format!("rust_records_{tag}.jsonl"))),
+            &records,
+            &format!("records {tag} vs no limit"),
+        );
+    }
+    eprintln!("bounded memory: m2_t1 and m7_t8 give the bytes of the build without a limit");
+    for tag in ["default", "m2_t1", "m7_t8"] {
+        let Ok(report) = fs::read_to_string(d.join(format!("time_{tag}.txt"))) else {
+            eprintln!("{tag}: no /usr/bin/time -v report");
+            continue;
+        };
+        for l in report.lines().filter(|l| {
+            l.contains("Maximum resident set size") || l.contains("Elapsed (wall clock)")
+        }) {
+            eprintln!("{tag}: {}", l.trim());
+        }
+    }
 }

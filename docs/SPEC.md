@@ -502,12 +502,58 @@ labels for 12 months.
   no bridge there. The list of a private record holds public genomes only.
   Thus the merged view never links two private isolates to each other.
 - Each new genome is compared with every earlier genome to fill its lists
-  (7.4). For `N` genomes, a build makes `N(N-1)/2` comparisons between genomes
-  and keeps every profile in memory. A record lists up to all earlier genomes at
-  each level, so the size of one record grows with `N`, and the size of all
-  records together grows with `N^2`. No measured run time or size is given
-  here. A sketch can shortlist the candidates later; issue 55 measures the
-  cost.
+  (7.4). For `N` genomes, a build makes `N(N-1)/2` comparisons between
+  genomes. A record lists up to all earlier genomes at each level, so the size
+  of one record grows with `N`, and the size of all records together grows
+  with `N^2`. `cast name build` and `cast name assign` keep all their records
+  in memory until they write them. No measured run time or size is given here.
+  A sketch can shortlist the candidates later; issue 55 measures the cost.
+- Memory and time of a build (issue 71). With `--max-profiles-in-memory L`
+  (2 or more), `cast name build` keeps at most `L` profiles in memory at once.
+  First, it reads each new profile once, one at a time, and checks its spec
+  version and hash, so that a bad profile stops the run before the first
+  distance. Then it names the new genomes in blocks of `b = L - 1`, in the
+  order of 7.3. For each block, it reads the profiles of the block. Then it
+  reads the earlier genomes in windows of the places that the block leaves
+  free (`L` minus the genomes of the block, 1 or more), and compares each
+  genome of the window with each genome of the block. Then it compares the
+  genomes of the block with each other and with themselves, and removes their
+  profiles from memory. Last, it applies the leader rule and makes the lists
+  of 7.4 from these distances and the site counts. Each `d` depends on its two
+  genomes only, so the output is the same for each `L` and each thread count.
+  `tests/name_memory.rs` and `tests/prop_name.rs` check this, and
+  `tests/parity_name.rs` checks it on the simulated set.
+  - Without the option, there is no limit: the run keeps all `M` new profiles
+    in memory at once, and a window of one earlier profile for each thread. A
+    large run MUST give the option (Ant, 2026-12-09: no default limit).
+  - Memory: `L` profiles, at 24 bytes for each site. Add to this the working
+    memory of the profile that is read, the working memory of each comparison
+    that runs (one for each thread), the distances of one block (`b` times
+    the number of genomes) and all records. One comparison needs the working
+    memory of more than one profile, because the filter of section 4 keeps
+    more than one value for each shared site. To see the measured ratio on the
+    hand-built set, run
+    `cargo test --release --test name_memory memory_and_reads -- --nocapture`.
+  - Threads: the comparisons of one step are the genomes of the block times
+    the genomes of the window, or the pairs inside the block. Threads above
+    that number do not help. With `L = 2` the run compares one pair at a time.
+    The reads are made one at a time, not in parallel.
+  - Time: a build compares each pair of genomes once, `G(G-1)/2` comparisons
+    for `G` genomes, and each new genome with itself once. The limit does not
+    change this. It changes the number of profile reads. For `M` new genomes
+    after `P` earlier genomes, there are `B = ceil(M / b)` blocks, and a build
+    reads `2 M + B P + b B (B - 1) / 2` profiles. For `P = 0` and a large `M`,
+    this is approximately `M^2 / (2 b)`. Each read calculates the profile hash
+    again and checks it. Without the option, `b = M`: the run reads each new
+    profile twice and each earlier profile once.
+  - `cast name assign` names the private isolates in blocks of `b` in the same
+    way, against every public genome, with the same windows. For `K` isolates
+    and `P` public genomes, it reads `2 K + ceil(K / b) P` profiles: it reads
+    each isolate once for the checks before the first distance, and again in
+    its block. Without the option, `b = K`. With few isolates and a large `L`,
+    the window holds many public genomes, so the threads have work.
+  `tests/name_memory.rs` counts the reads and the bytes in memory on the
+  hand-built set of milestone 4.
 - The anchors are the founders compared while naming, not the nearest founders.
   A later founder nearer than the chosen one is not compared, so it is not an
   anchor. This makes 7.7 exclude less often. It does not make an exclusion wrong.

@@ -137,7 +137,9 @@ Cost: to fill `within_t`, each new genome is compared with every earlier
 genome of the species, not only with the candidates of the leader rule. Each
 pair is computed once per genome; the comparisons of the leader rule are
 reused. So a build over `N` genomes makes `N(N-1)/2` comparisons between
-genomes. `cast name build` keeps every profile in memory. A record lists up to
+genomes. Since issue 71, the distances of a block of genomes come first and
+the names after them, and `--max-profiles-in-memory` sets the most profiles
+in memory at once (SPEC 7.9). A record lists up to
 all earlier genomes at each level, so the size of one record grows with `N`,
 and the size of all records together grows with `N^2`. This record gives no
 measured time or size. A sketch (section 6) can shortlist the candidates later.
@@ -342,7 +344,11 @@ and the mask. The snapshot list is the statement that its genomes are eligible.
   Reproduce with
   `python3 analysis/stable_labels/merged_view_check.py target/release/cast OUT`
   after `cargo build --release`.
-- `cast name build` keeps the profile of every genome in memory, because every
-  later genome is compared with it. This is enough for the test case and the
-  simulated set, but not for a species with tens of thousands of genomes. A
-  bounded cache, or a sketch shortlist, is follow-up work (issue 55).
+- Every later genome is compared with every earlier genome, so a build reads
+  the profile of every genome. Before issue 71, `cast name build` kept every
+  profile in memory. Since issue 71, `--max-profiles-in-memory` limits the
+  profiles in memory at once, and a profile is read again for each later
+  block of genomes (SPEC 7.9). There is no default limit, so a large run
+  must give the option (Ant, 2026-12-09). The number of comparisons does not
+  change. A
+  sketch shortlist, which compares fewer pairs, is follow-up work (issue 55).
