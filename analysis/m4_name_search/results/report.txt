@@ -1,0 +1,85 @@
+Source of table and records: year-by-year build (inc/)
+Genomes 400; snapshots 11: 2016, 2017, 2018, 2019, 2020, 2021, 2022, 2023, 2024, 2025, 2026
+Founder table rows 398; records 12,278,790 bytes
+
+1. Comparisons per genome (leader rule against the full search)
+   checks (each must be 0): founder joined not a candidate or not within t 0; earlier candidate within t 0; anchor not compared 0
+   full search (earlier genomes): total 79,800; median 199.5, mean 199.5, min 0, max 399
+   leader rule, distinct genomes compared: total 4,284; median 8, mean 10.7, min 0, max 39
+   leader rule, sum over levels: total 5,579
+   leader rule / full search, all genomes: 0.0537
+   last 50 genomes in order: full search median 374.5, mean 374.5, min 350, max 399; leader rule median 16.5, mean 17.5, min 6, max 39
+   t250: median 1, mean 1.7, min 0, max 13
+   t100: median 1, mean 3.0, min 0, max 21
+   t50: median 2, mean 4.6, min 0, max 38
+   t25: median 1, mean 2.8, min 0, max 32
+   t10: median 0, mean 1.5, min 0, max 18
+   t5: median 0, mean 0.3, min 0, max 6
+   t2: median 0, mean 0.1, min 0, max 3
+   t0: median 0, mean 0.0, min 0, max 1
+
+2. Founders per level (clusters)
+   t250: 14
+   t100: 50
+   t50: 122
+   t25: 221
+   t10: 329
+   t5: 378
+   t2: 391
+   t0: 398
+   genomes that found at no level: 2
+
+3. Boundary splits (pairs within t, 90% rule passed, with different founders at t)
+   t250: pairs 31,270, splits 319 (1.0%), merged view rejoins 319; filtered d from the later genome to the other founder minus t: median -135, mean -119.1, min -216, max -1; not in the records (above 250 or 90% rule failed) 228
+   t100: pairs 11,993, splits 1,706 (14.2%), merged view rejoins 1706; filtered d from the later genome to the other founder minus t: median 1, mean -11.9, min -88, max 20; not in the records (above 250 or 90% rule failed) 0
+   t50: pairs 4,449, splits 1,044 (23.5%), merged view rejoins 1044; filtered d from the later genome to the other founder minus t: median -22, mean -18.4, min -42, max 14; not in the records (above 250 or 90% rule failed) 0
+   t25: pairs 1,980, splits 870 (43.9%), merged view rejoins 870; filtered d from the later genome to the other founder minus t: median -1, mean -1.3, min -20, max 13; not in the records (above 250 or 90% rule failed) 0
+   t10: pairs 265, splits 136 (51.3%), merged view rejoins 136; filtered d from the later genome to the other founder minus t: median 1, mean 1.2, min -7, max 8; not in the records (above 250 or 90% rule failed) 0
+   t5: pairs 52, splits 25 (48.1%), merged view rejoins 25; filtered d from the later genome to the other founder minus t: median 0, mean -0.5, min -2, max 1; not in the records (above 250 or 90% rule failed) 0
+   t2: pairs 9, splits 0 (0.0%), merged view rejoins 0; filtered d from the later genome to the other founder minus t: NA; not in the records (above 250 or 90% rule failed) 0
+   t0: pairs 2, splits 0 (0.0%), merged view rejoins 0; filtered d from the later genome to the other founder minus t: NA; not in the records (above 250 or 90% rule failed) 0
+
+4. Size of the within_t lists (entries per record)
+   t250: total 31,270; median 77, mean 78.2, max 247
+   t100: total 11,993; median 21, mean 30.0, max 105
+   t50: total 4,449; median 4, mean 11.1, max 62
+   t25: total 1,980; median 1, mean 5.0, max 57
+   t10: total 265; median 0, mean 0.7, max 20
+   t5: total 52; median 0, mean 0.1, max 6
+   t2: total 9; median 0, mean 0.0, max 1
+   t0: total 2; median 0, mean 0.0, max 1
+
+5. Run time and peak memory per step (GNU time -v)
+   dist_check: wall 119 s, peak RSS 477 MiB, exit 0
+   full: wall 27091 s, peak RSS 8,536 MiB, exit 0
+   inc_2016: wall 0 s, peak RSS 177 MiB, exit 0
+   inc_2017: wall 5 s, peak RSS 819 MiB, exit 0
+   inc_2018: wall 7 s, peak RSS 1,468 MiB, exit 0
+   inc_2019: wall 3454 s, peak RSS 8,542 MiB, exit 0
+   inc_2020: wall 6351 s, peak RSS 8,536 MiB, exit 0
+   inc_2021: wall 4156 s, peak RSS 8,468 MiB, exit 0
+   inc_2022: wall 4024 s, peak RSS 8,466 MiB, exit 0
+   inc_2023: wall 3962 s, peak RSS 8,488 MiB, exit 0
+   inc_2024: wall 5380 s, peak RSS 8,444 MiB, exit 0
+   inc_2025: wall 1025 s, peak RSS 8,484 MiB, exit 0
+   inc_2026: wall 2640 s, peak RSS 8,511 MiB, exit 0
+   merged: wall 0 s, peak RSS 17 MiB, exit 0
+   profiles: wall 255 s, peak RSS 300 MiB, exit 0
+
+6. Growth per yearly snapshot
+   snapshot	new	genomes	founders_t250	founders_t100	founders_t50	founders_t25	founders_t10	founders_t5	founders_t2	founders_t0	full_search_new	leader_distinct_new	leader_mean_new	full_mean_new	splits_t25_new	splits_t10_new	splits_t5_new	within_entries_new	inc_wall_s	inc_max_rss_gib
+   2016	1	1	1	1	1	1	1	1	1	1	0	0	0.0	0.0	0	0	0	0	0	0.17
+   2017	2	3	1	3	3	3	3	3	3	3	3	3	1.5	1.5	0	0	0	3	5	0.80
+   2018	2	5	2	4	4	5	5	5	5	5	7	2	1.0	3.5	0	0	0	4	7	1.43
+   2019	126	131	9	23	55	88	113	122	127	131	8505	739	5.9	67.5	43	6	2	5891	3454	8.34
+   2020	92	223	10	32	79	135	186	209	215	222	16238	952	10.3	176.5	119	21	7	11090	6351	8.34
+   2021	44	267	12	38	94	161	223	253	259	266	10758	618	14.0	244.5	16	4	0	6786	4156	8.27
+   2022	36	303	13	41	99	176	251	286	294	301	10242	465	12.9	284.5	73	11	1	5878	4024	8.27
+   2023	33	336	13	43	108	190	276	318	327	334	10527	472	14.3	319.0	184	33	3	6220	3962	8.29
+   2024	40	376	14	47	116	209	308	354	367	374	14220	589	14.7	355.5	364	46	9	8748	5380	8.25
+   2025	6	382	14	49	120	213	313	360	373	380	2271	117	19.5	378.5	9	0	0	1212	1025	8.29
+   2026	18	400	14	50	122	221	329	378	391	398	7029	327	18.2	390.5	62	15	3	4188	2640	8.31
+
+7. Checks
+   compare.txt: founder table: year by year (2026) and one run are byte-identical; records: year by year (all files in order) and one run are byte-identical
+   dist/summary.txt: pairs with d in the records 31328 (52489 mentions, all consistent); drawn 200 with seed 20261210; cast dist check: 200 of 200 pairs agree on d, n, d_filtered and n_filtered
