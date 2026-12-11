@@ -42,6 +42,9 @@ data/raw/
 
 # small CAST pair tables of the stable-label study (about 120 kB each)
 !analysis/stable_labels/results/pairs_k*.tsv.gz
+!analysis/m4_exclusion_species/results/*.pairs.tsv.gz
+!analysis/m4_exclusion_species/results/*.geometry.tsv.gz
+!analysis/m4_exclusion_species/results/*.landmark.tsv.gz
 
 # analysis working files (regenerated)
 analysis/explore/work/

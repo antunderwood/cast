@@ -67,10 +67,11 @@ spec version (SPEC 7.3); end-to-end
 query latency; candidate set size in a dominant clone such as *Salmonella*
 Enteritidis, where sketch filtering will be least selective.
 
-## 6. Nomenclature checks (decision records 0004 to 0006)
+## 6. Nomenclature checks (decision records 0004 to 0006, 0015)
 
-- False-exclusion rate of the bounds in SPEC 7.7, as a function of the distance `r` to
-  the nearest anchor and of `n`, per species. Sets the margin `m`.
+- False-exclusion rate of a third-genome bound (former SPEC 7.7 exclusion). Done in
+  `analysis/m4_exclusion_species` (issue 61): the bound gave false exclusions at t2
+  and t5, so public data only flags candidates (record 0015).
 - Effect of plasmid sites on `d` for outbreak pairs.
 - Label stability across snapshots when INSDC records change after a cut-off (late
   read links, suppression).

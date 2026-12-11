@@ -265,11 +265,12 @@ holding the same inputs can verify any published distance.
 
 ## 7. Nomenclature
 
-Decision records 0004, 0005, 0006 and 0013 (status proposed) set this section.
+Decision records 0004, 0005, 0006, 0013 and 0015 (status proposed) set this section.
 Record 0013 holds the layouts of the snapshot list, the founder table and the
 record. The goal
 is a label that labs can share in public and say aloud, and a record that lets a
-receiving lab exclude an isolate, or flag it as a candidate, with no private data.
+receiving lab flag an isolate as a candidate with no private data. Public data never
+rules an isolate out (7.7, record 0015).
 Full genomes move only by private exchange between labs.
 
 ### 7.1 Thresholds
@@ -442,27 +443,44 @@ genome that becomes eligible late (for example, reads linked after the cut-off) 
 the next snapshot. It is processed after every genome of earlier snapshots, so it
 never changes a label already given.
 
-### 7.7 Exclusion and confirmation
+### 7.7 Candidates and confirmation
 
-For any genome F named in the record of isolate B, a lab that holds isolate A can
-compute `d(A, F)`. Let `L` be the largest value of `|d(A,F) - d(B,F)|` over all such F.
+A receiving lab that holds isolate A reads the record of isolate B. It can compute
+`d(A, F)` for any genome F named in that record.
 
-- **Excluded** at level `t`: `L > t + m`. Default margin `m = 2` SNPs, to be set per
-  species by validation.
-- **Candidate**: otherwise.
+- **Candidate**: B may be within `t` of A. Public data can only give this flag.
 - **Confirmed**: `d(A, B) <= t`, computed directly after a private exchange.
+- **Ruled out**: `d(A, B) > t`, computed directly after a private exchange.
 
-Public records MUST NOT be used to confirm a match.
+Public records MUST NOT be used to confirm a match, and MUST NOT be used to rule an
+isolate out.
 
-Known limit: if `r` is the distance from A or B to the nearest F, then `L >= d(A,B) -
-2r`. Thus B is surely excluded only above `t + 2r`. The rule is exact only if A, B and
-F share the same sites, so false exclusions are possible. The margin `m` is not yet
-validated, and this rule is not yet built: issue 61 holds it until a check on real data
-sets how F is chosen and how large the margin must be.
+Reason (record 0015): a bound from a third genome, `L = |d(A,F) - d(B,F)|`, is exact only
+if A, B and F share the same sites. On public genomes of five species (issue 61,
+`analysis/m4_exclusion_species`), this bound ruled out pairs within 2 and 5 SNPs in
+*M. tuberculosis* and within 5 SNPs in *K. pneumoniae*. One or two founders, 34 to 48 SNPs from the
+pair at t5, caused each of these errors. No tested margin or founder choice removed the
+errors and kept the power to rule out.
 
 For a new clone with no close eligible genome, labs SHOULD deposit one sentinel isolate
 early, so that it founds the clone for all labs. Where a lab cannot deposit, two labs
-MAY exchange one isolate privately and use it as F.
+MAY exchange one isolate privately.
+
+#### 7.7.1 Proposed: exclusion with a windowed record (record 0016, not in force)
+
+This subsection is a proposal for review. Until record 0016 is accepted, the rule
+above (no exclusion from public data) holds.
+
+The proposal adds a fourth state, **excluded from public data**. For each founder F
+named in B's record, the record lists the windows of 10,000 bases of F's own
+assembly in which B differs from F (`d_w`) or lacks sites of F (`h_w`), plus
+`M(B,F)`. Lab A computes its own `d_w(A,F)` and `h_w(A)`. Per window,
+`L_w = max(0, d_w(A,F) - h_w(B) - d_w(B,F), d_w(B,F) - h_w(A) - d_w(A,F))`. The
+sum over windows of `L_w` is a proven lower bound on unfiltered `d(A,B)`. B is
+excluded at level `t` when `sum_w min(3, L_w) - M(A,F) - M(B,F) > t` for some F. The
+cap of 3 per window and the M step are tested, not proven. In the tests of
+`analysis/m4_exclusion_species/GEOMETRY.md` (seven held-out species and 146
+read-masked PHE genomes) no pair within 10 SNPs was excluded.
 
 ### 7.8 Version change
 
@@ -482,7 +500,7 @@ labels for 12 months.
   - the same label at level `t` does not mean `d <= t`. Two members of one cluster
     can be up to `2t` apart, or more where their shared sites differ from the
     founder's.
-  Only the exclusion rule of 7.7 and a direct comparison can rule in or out. The
+  Only a direct comparison can rule in or out (7.7). The
   `d` values in the record show how near the founders are.
 - The **merged view** (`cast name merged`, issue 64) joins, at each level, the
   cluster of each genome with the cluster of every genome within `t` in its
@@ -556,12 +574,7 @@ labels for 12 months.
   hand-built set of milestone 4.
 - The anchors are the founders compared while naming, not the nearest founders.
   A later founder nearer than the chosen one is not compared, so it is not an
-  anchor. This makes 7.7 exclude less often. It does not make an exclusion wrong.
-- A private isolate whose nearest anchor is `r` SNPs away can be surely excluded
-  only above `t + 2r` (7.7). Where its provisional part is at t50 or coarser
-  because no founder compared is within 50 SNPs, `r` is above 50, so it cannot
-  be surely excluded at outbreak levels (t25 and finer). (A failed 90% rule can
-  also give a provisional part there, with a small `r`.)
+  anchor.
 - A new clone has only coarse levels until a genome of it becomes eligible.
 - The snapshot list is a small shared object. Someone must publish it. Anyone can
   check it.
@@ -586,8 +599,6 @@ at least:
 - sketch reproducibility, bit for bit, from the same profile;
 - name convergence: the same snapshot in any input order yields the same labels, and
   a later snapshot never changes a label already given;
-- exclusion: no isolate within `t` of another is excluded on a fixture with known
-  distances.
 
 This suite is the real deliverable of the spec. Without it, two implementations will
 diverge silently and the whole premise fails.
