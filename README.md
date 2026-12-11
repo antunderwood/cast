@@ -24,6 +24,8 @@ docs/IMPLEMENTATION_PLAN.md   six milestones with exit criteria
 docs/VALIDATION.md            what "working" means, and abandonment criteria
 docs/OPEN_QUESTIONS.md        decisions reserved for the human
 docs/PRIOR_ART.md             what exists already and what is genuinely new
+docs/decisions/               decision records; these supersede the proposal
+docs/proposal/                the original 2026-12-04 proposal, kept verbatim as history
 poc/                          Python proof of concept with known-truth simulation
 ```
 
