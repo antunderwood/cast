@@ -1,0 +1,15 @@
+[package]
+name = "psi_pilot"
+version = "0.0.0"
+edition = "2021"
+publish = false
+description = "Research pilot: exact CAST d and n between two labs by private set intersection cardinality. Not part of cast."
+
+[workspace]
+
+[dependencies]
+cast = { path = "../.." }
+anyhow = "1.0"
+curve25519-dalek = { version = "4", features = ["digest", "rand_core"] }
+sha2 = "0.10"
+rand_core = { version = "0.6", features = ["getrandom"] }

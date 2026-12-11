@@ -1,6 +1,7 @@
 # 0006. Use public records only to exclude or flag; confirm a match by direct comparison
 
 - Status: proposed
+- Changed by: 0015 (public data no longer excludes; 2026-12-11)
 - Date: 2026-12-04
 - Deciders: Ant
 - Kind: scientific

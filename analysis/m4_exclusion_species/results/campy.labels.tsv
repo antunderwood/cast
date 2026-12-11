@@ -1,0 +1,17 @@
+rule	t	pairs_within_t	splits	clusters	largest_cluster	width_max_d
+leader	250	207	2	76	8	316
+leader	100	207	2	76	8	316
+leader	50	191	8	81	8	316
+leader	25	126	22	95	7	35
+leader	10	50	10	116	5	13
+leader	5	28	9	127	5	5
+leader	2	15	3	130	4	2
+leader	0	3	0	136	2	0
+hiercc	250	207	0	75	8	414
+hiercc	100	207	0	75	8	414
+hiercc	50	191	1	79	8	316
+hiercc	25	126	4	87	8	57
+hiercc	10	50	1	111	6	19
+hiercc	5	28	2	122	5	7
+hiercc	2	15	1	128	5	4
+hiercc	0	3	0	136	2	0
