@@ -1,0 +1,3 @@
+source	https://api.ncbi.nlm.nih.gov/datasets/v2/genome/accession/<accessions>/dataset_report?page_size=100
+field	assembly_info.release_date
+retrieved_utc	2026-12-10T00:47:53Z
