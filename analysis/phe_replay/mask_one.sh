@@ -6,6 +6,8 @@
 # of the reads that cover it carry the assembly base (record 0007, agreement
 # rule; analysis/nanopore/scripts/mask.py). Writes OUT_DIR/<acc>.castp,
 # <acc>.castp.hash and <acc>.mask.txt. Reads and BAM are deleted afterwards.
+# KEEP_MASKED=1 also keeps the masked assembly as <acc>.masked.fa.gz (for
+# comparator tools such as SKA2 that must see the same bases).
 set -euo pipefail
 a=$1 run=$2 asm=$3 out=$4
 root="$(cd "$(dirname "$0")/../.." && pwd)"
@@ -34,4 +36,5 @@ samtools mpileup -a -B -q 1 -Q 0 -d 0 -f asm.fa a.bam 2> /dev/null \
 "$root/target/release/cast" profile agree.fa -o "$out/$a.castp.tmp" | sed -n "s/^profile_hash\t//p" > "$out/$a.castp.hash.tmp"
 [[ -s $out/$a.castp.hash.tmp ]]
 mv "$out/$a.castp.tmp" "$out/$a.castp"; mv "$out/$a.castp.hash.tmp" "$out/$a.castp.hash"
+if [[ ${KEEP_MASKED:-0} == 1 ]]; then gzip -n -c agree.fa > "$out/$a.masked.fa.gz"; fi
 cd "$out"; rm -rf "$tmp"
