@@ -1,0 +1,11 @@
+== /dev/fd/63: old pairs 6328, shared with current 6328
+  delta_positions_unambiguous: changed 0 of 6328; change counts [(0, 6328)]
+    t0: call flips 0 (now within 0, now outside 0)
+    t2: call flips 0 (now within 0, now outside 0)
+    t5: call flips 0 (now within 0, now outside 0)
+    t10: call flips 0 (now within 0, now outside 0)
+  compatible_distance: changed 0 of 6328; change counts [(0, 6328)]
+    t0: call flips 0 (now within 0, now outside 0)
+    t2: call flips 0 (now within 0, now outside 0)
+    t5: call flips 0 (now within 0, now outside 0)
+    t10: call flips 0 (now within 0, now outside 0)

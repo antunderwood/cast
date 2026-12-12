@@ -1,0 +1,11 @@
+== hist/d2076.tsv: old pairs 6328, shared with current 6328
+  delta_positions_unambiguous: changed 111 of 6328; change counts [(-1, 111), (0, 6217)]
+    t0: call flips 26 (now within 26, now outside 0)
+    t2: call flips 7 (now within 7, now outside 0)
+    t5: call flips 10 (now within 10, now outside 0)
+    t10: call flips 3 (now within 3, now outside 0)
+  compatible_distance: changed 2452 of 6328; change counts [(-2, 72), (-1, 1120), (0, 3876), (1, 1260)]
+    t0: call flips 120 (now within 120, now outside 0)
+    t2: call flips 474 (now within 78, now outside 396)
+    t5: call flips 70 (now within 20, now outside 50)
+    t10: call flips 185 (now within 167, now outside 18)
