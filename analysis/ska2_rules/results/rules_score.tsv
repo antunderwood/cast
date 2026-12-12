@@ -1,0 +1,61 @@
+distance	rule	t	clusters	largest	widest_own_d	within_t_own_split	within_t_snippy_split	ari_snapperdb	ari_wgmlst	ari_snippy
+cast_f	leader	25	32	115	23	0	0	0.9773	1.0	1.0
+cast_f	nearest	25	32	115	23	0	0	0.9773	1.0	1.0
+cast_f	merged	25	32	115	23	0	0	0.9773	1.0	1.0
+cast_f	leader	10	33	91	14	44	42	0.5903	0.6038	0.6038
+cast_f	nearest	10	33	90	14	73	71	0.5798	0.593	0.593
+cast_f	merged	10	32	115	23	0	0	0.9773	1.0	1.0
+cast_f	leader	5	37	85	7	27	61	0.4817	0.9771	0.8921
+cast_f	nearest	5	35	90	14	17	15	0.549	0.8933	0.9794
+cast_f	merged	5	34	90	14	0	0	0.566	0.9148	1.0
+cast_f	leader	2	51	69	5	202	202		0.7305	0.7145
+cast_f	nearest	2	43	85	7	8	7		0.8998	0.9897
+cast_f	merged	2	40	85	7	0	0		0.8994	0.9977
+cast_f	leader	0	79	33	1	5	9	0.9726	0.398	0.9643
+cast_f	nearest	0	78	33	1	0	4	0.9774	0.3951	0.9691
+cast_f	merged	0	78	33	1	0	4	0.9774	0.3951	0.9691
+cast_raw	leader	25	32	115	23	0	0	0.9773	1.0	1.0
+cast_raw	nearest	25	32	115	23	0	0	0.9773	1.0	1.0
+cast_raw	merged	25	32	115	23	0	0	0.9773	1.0	1.0
+cast_raw	leader	10	33	91	14	44	42	0.5903	0.6038	0.6038
+cast_raw	nearest	10	33	90	14	73	71	0.5798	0.593	0.593
+cast_raw	merged	10	32	115	23	0	0	0.9773	1.0	1.0
+cast_raw	leader	5	37	85	7	27	61	0.4817	0.9771	0.8921
+cast_raw	nearest	5	35	90	14	17	15	0.549	0.8933	0.9794
+cast_raw	merged	5	34	90	14	0	0	0.566	0.9148	1.0
+cast_raw	leader	2	51	69	5	202	202		0.7305	0.7145
+cast_raw	nearest	2	43	85	7	8	7		0.8998	0.9897
+cast_raw	merged	2	40	85	7	0	0		0.8994	0.9977
+cast_raw	leader	0	79	33	1	5	9	0.9726	0.398	0.9643
+cast_raw	nearest	0	78	33	1	0	4	0.9774	0.3951	0.9691
+cast_raw	merged	0	78	33	1	0	4	0.9774	0.3951	0.9691
+ska2_masked	leader	25	32	115	25	0	0	0.9773	1.0	1.0
+ska2_masked	nearest	25	32	115	25	0	0	0.9773	1.0	1.0
+ska2_masked	merged	25	32	115	25	0	0	0.9773	1.0	1.0
+ska2_masked	leader	10	35	91	15	84	104	0.5766	0.5902	0.5902
+ska2_masked	nearest	10	33	90	15	42	71	0.5798	0.593	0.593
+ska2_masked	merged	10	32	115	25	0	0	0.9773	1.0	1.0
+ska2_masked	leader	5	40	85	11	34	84	0.4762	0.9698	0.8849
+ska2_masked	nearest	5	36	90	14	10	18	0.5479	0.8919	0.978
+ska2_masked	merged	5	34	90	14	0	0	0.566	0.9148	1.0
+ska2_masked	leader	2	61	62	10	289	380		0.6123	0.5962
+ska2_masked	nearest	2	48	80	11	178	207		0.8188	0.9015
+ska2_masked	merged	2	43	85	11	0	3		0.9026	0.9931
+ska2_masked	leader	0	97	21	5	195	385	0.5631	0.2727	0.5551
+ska2_masked	nearest	0	85	29	5	61	145	0.8549	0.3495	0.8453
+ska2_masked	merged	0	79	33	6	0	5	0.9766	0.3956	0.9683
+ska2_unmasked	leader	25	32	115	31	0	0	0.9773	1.0	1.0
+ska2_unmasked	nearest	25	32	115	31	0	0	0.9773	1.0	1.0
+ska2_unmasked	merged	25	32	115	31	0	0	0.9773	1.0	1.0
+ska2_unmasked	leader	10	36	88	26	118	256	0.5321	0.5451	0.5451
+ska2_unmasked	nearest	10	33	90	26	42	71	0.5798	0.593	0.593
+ska2_unmasked	merged	10	32	115	31	0	0	0.9773	1.0	1.0
+ska2_unmasked	leader	5	48	82	15	112	289	0.433	0.9092	0.8254
+ska2_unmasked	nearest	5	38	85	15	11	76	0.4767	0.9704	0.8855
+ska2_unmasked	merged	5	35	85	15	0	43	0.4992	1.0	0.9148
+ska2_unmasked	leader	2	82	26	9	311	911		0.2119	0.1801
+ska2_unmasked	nearest	2	62	46	15	211	665		0.5105	0.4454
+ska2_unmasked	merged	2	55	80	15	0	51		0.9199	0.9015
+ska2_unmasked	leader	0	122	6	2	42	626	0.0992	0.0637	0.0974
+ska2_unmasked	nearest	0	112	11	6	26	576	0.2164	0.1711	0.2126
+ska2_unmasked	merged	0	104	24	7	0	354	0.6029	0.4259	0.5946
