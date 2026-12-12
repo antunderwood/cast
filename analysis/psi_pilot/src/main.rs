@@ -13,6 +13,21 @@
 //! B learns only the sizes of A's sets. The spec version is in H and in every
 //! message; a mismatch is refused.
 //!
+//! Cached mode (faster per query): each lab blinds its own two sets once per
+//! isolate, with a key kept for that isolate, and reuses them for every query.
+//! A query then costs one re-blinding of the other lab's sets per lab, about
+//! half the work of the three-step run. The price: the same blinded points go
+//! to every partner, so partners can tell that two queries used the same
+//! isolate, and replies to repeated queries can be compared. Rotate the key
+//! (run prepare again) on a fixed schedule.
+//!   psi_pilot prepare A.castp A.cache        (once per isolate and key period)
+//!   psi_pilot query A.cache A2B.msg          (lab A: no curve work)
+//!   psi_pilot answer B.cache A2B.msg B2A.msg PARTNER runs.tsv LIMIT  (lab B)
+//!     Lab B answers at most LIMIT queries from PARTNER against this isolate.
+//!     runs.tsv logs every answer; the check runs before any curve work.
+//!     PARTNER is the name lab B gives the asking lab; it is not authenticated.
+//!   psi_pilot finish-cached A.cache B2A.msg  (lab A: prints spec, n, d)
+//!
 //! Usage:
 //!   psi_pilot round1 A.castp A.key A2B.msg
 //!   psi_pilot round2 B.castp A2B.msg B2A.msg
@@ -24,7 +39,7 @@ use anyhow::{bail, Context, Result};
 use curve25519_dalek::ristretto::{CompressedRistretto, RistrettoPoint};
 use curve25519_dalek::scalar::Scalar;
 use rand_core::OsRng;
-use sha2::Sha512;
+use sha2::{Digest, Sha256, Sha512};
 use std::fs::File;
 use std::io::{BufReader, BufWriter, Read, Write};
 use std::path::Path;
@@ -183,6 +198,73 @@ fn unflat<const W: usize>(s: &(usize, Vec<u8>)) -> Result<Vec<[u8; W]>> {
     Ok(s.1.chunks_exact(W).map(|c| c.try_into().unwrap()).collect())
 }
 
+fn cache_key(c: &Msg) -> Result<Scalar> {
+    let kb: [u8; 32] = c.sections[0]
+        .1
+        .as_slice()
+        .try_into()
+        .map_err(|_| anyhow::anyhow!("bad cache file"))?;
+    Option::<Scalar>::from(Scalar::from_canonical_bytes(kb)).context("bad key in cache file")
+}
+
+fn fingerprint(sections: &[(usize, Vec<u8>)]) -> String {
+    let mut h = Sha256::new();
+    for (w, d) in sections {
+        h.update((*w as u64).to_le_bytes());
+        h.update((d.len() as u64).to_le_bytes());
+        h.update(d);
+    }
+    h.finalize()[..8]
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
+}
+
+/// Refuse a query once PARTNER has had LIMIT answers against this isolate, then log it.
+/// Log line: partner, isolate fingerprint, query fingerprint, A's set sizes, unix time.
+fn gate_run(log: &Path, partner: &str, own: &Msg, q: &Msg, limit: usize) -> Result<()> {
+    if partner.is_empty() || partner.contains(['\t', '\n']) {
+        bail!("PARTNER must be a non-empty name without tabs or newlines");
+    }
+    let iso = fingerprint(&own.sections[1..]);
+    let qfp = fingerprint(&q.sections);
+    let past = match std::fs::read_to_string(log) {
+        Ok(t) => t
+            .lines()
+            .filter(|l| {
+                let f: Vec<&str> = l.split('\t').collect();
+                f.len() >= 2 && f[0] == partner && f[1] == iso
+            })
+            .count(),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => 0,
+        Err(e) => return Err(e).context(log.display().to_string()),
+    };
+    if past >= limit {
+        bail!(
+            "run limit reached: {partner} has had {past} of {limit} answers against isolate {iso}; query refused (see {})",
+            log.display()
+        );
+    }
+    let sizes: Vec<String> = q
+        .sections
+        .iter()
+        .map(|(w, d)| (d.len() / w).to_string())
+        .collect();
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)?
+        .as_secs();
+    let mut f = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(log)?;
+    writeln!(f, "{partner}\t{iso}\t{qfp}\t{}\t{now}", sizes.join(","))?;
+    eprintln!(
+        "answer\trun\t{}\tof\t{limit}\tpartner\t{partner}\tisolate\t{iso}",
+        past + 1
+    );
+    Ok(())
+}
+
 fn check_spec(own: &str, other: &str) -> Result<()> {
     if own != other {
         bail!("spec version mismatch: this lab {own}, other lab {other}; comparison refused");
@@ -256,6 +338,84 @@ fn main() -> Result<()> {
             let same = count_common(&a_keys, &b_keys);
             println!("spec\t{}\tn\t{}\td\t{}", m.spec, n, n - same);
             eprintln!("finish\tseconds\t{:.1}", t0.elapsed().as_secs_f64());
+        }
+        Some("prepare") if a.len() == 4 => {
+            let s = items(Path::new(&a[2]))?;
+            let k = Scalar::random(&mut OsRng);
+            let ids = blind_items(&s.ids, &k);
+            let keys = blind_items(&s.keys, &k);
+            let mut sec = vec![(32, k.to_bytes().to_vec())];
+            sec.push((32, flat(&ids)));
+            sec.push((32, flat(&keys)));
+            let bytes = write_msg(
+                Path::new(&a[3]),
+                &Msg {
+                    spec: s.spec,
+                    sections: sec,
+                },
+            )?;
+            eprintln!(
+                "prepare\titems\t{}\tbytes\t{}\tseconds\t{:.1}",
+                ids.len(),
+                bytes,
+                t0.elapsed().as_secs_f64()
+            );
+        }
+        Some("query") if a.len() == 4 => {
+            let c = read_msg(Path::new(&a[2]), 3)?;
+            let bytes = write_msg(
+                Path::new(&a[3]),
+                &Msg {
+                    spec: c.spec,
+                    sections: c.sections[1..].to_vec(),
+                },
+            )?;
+            eprintln!(
+                "query\tbytes\t{}\tseconds\t{:.1}",
+                bytes,
+                t0.elapsed().as_secs_f64()
+            );
+        }
+        Some("answer") if a.len() == 8 => {
+            let c = read_msg(Path::new(&a[2]), 3)?;
+            let m = read_msg(Path::new(&a[3]), 2)?;
+            check_spec(&c.spec, &m.spec)?;
+            let limit: usize = a[7].parse().context("LIMIT must be a whole number")?;
+            gate_run(Path::new(&a[6]), &a[5], &c, &m, limit)?;
+            let k = cache_key(&c)?;
+            let a_ids = reblind_cut(&unflat::<32>(&m.sections[0])?, &k);
+            let a_keys = reblind_cut(&unflat::<32>(&m.sections[1])?, &k);
+            let bytes = write_msg(
+                Path::new(&a[4]),
+                &Msg {
+                    spec: c.spec.clone(),
+                    sections: vec![
+                        (CUT, flat(&a_ids)),
+                        (CUT, flat(&a_keys)),
+                        c.sections[1].clone(),
+                        c.sections[2].clone(),
+                    ],
+                },
+            )?;
+            eprintln!(
+                "answer\tbytes\t{}\tseconds\t{:.1}",
+                bytes,
+                t0.elapsed().as_secs_f64()
+            );
+        }
+        Some("finish-cached") if a.len() == 4 => {
+            let c = read_msg(Path::new(&a[2]), 3)?;
+            let m = read_msg(Path::new(&a[3]), 4)?;
+            check_spec(&c.spec, &m.spec)?;
+            let k = cache_key(&c)?;
+            let a_ids = unflat::<CUT>(&m.sections[0])?;
+            let a_keys = unflat::<CUT>(&m.sections[1])?;
+            let b_ids = reblind_cut(&unflat::<32>(&m.sections[2])?, &k);
+            let b_keys = reblind_cut(&unflat::<32>(&m.sections[3])?, &k);
+            let n = count_common(&a_ids, &b_ids);
+            let same = count_common(&a_keys, &b_keys);
+            println!("spec\t{}\tn\t{}\td\t{}", m.spec, n, n - same);
+            eprintln!("finish-cached\tseconds\t{:.1}", t0.elapsed().as_secs_f64());
         }
         Some("plain") if a.len() == 4 => {
             let pa = cast::read_profile(Path::new(&a[2]))?;
