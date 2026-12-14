@@ -85,6 +85,48 @@ enum Command {
         #[arg(required = true, num_args = 2..)]
         sketches: Vec<PathBuf>,
     },
+    /// Per-base read mask (SPEC 7.2) and mixed-position count (record 0017).
+    ///
+    /// Reads the isolate's own assembly and the text output of
+    /// `samtools mpileup -a -B -q 1 -Q 0 -d 0 -f asm.fa own.bam` (the isolate's
+    /// own short reads mapped to its own assembly with bwa mem). A base becomes N
+    /// when its depth is under 10, or when under 90% of the reads carry the
+    /// assembly base (record 0007); a position the pileup does not list is masked
+    /// too. A mixed position has 20 or more reads of base quality 20 or more
+    /// (deletions not counted), with 20% to 80% of them not carrying the
+    /// assembly base. The report gives mixed positions per Mb of tested
+    /// positions and the median depth of those positions, since detection of a
+    /// minor strain depends on depth. A minor strain under about 20% is not
+    /// counted and can still add a few SNPs to d.
+    /// Writes the masked assembly (uppercase, 80 bases a line) and the mask
+    /// report (TSV, magic line `#cast_mask_report<TAB>1`). Profile the masked
+    /// assembly with `cast profile`.
+    Mask {
+        /// The isolate's own assembly (FASTA, plain or gzip).
+        #[arg(long)]
+        assembly: PathBuf,
+        /// samtools mpileup text of the isolate's own reads on that assembly
+        /// (plain or gzip; one BAM; -a so that every position is listed).
+        #[arg(long)]
+        pileup: PathBuf,
+        /// Output masked assembly (FASTA).
+        #[arg(short, long)]
+        output: PathBuf,
+        /// Output mask report (TSV).
+        #[arg(long)]
+        report: PathBuf,
+        /// Mixed positions per Mb of tested positions above which the genome
+        /// gets the flag `mixed`. Without it, the count is reported and no
+        /// genome is flagged: the limit per species is still open (record 0017).
+        #[arg(long, value_name = "PER_MB")]
+        mixture_limit: Option<f64>,
+        /// bwa version used for the mapping, written to the report as given.
+        #[arg(long, value_name = "V")]
+        bwa_version: Option<String>,
+        /// samtools version used for the pileup, written to the report as given.
+        #[arg(long, value_name = "V")]
+        samtools_version: Option<String>,
+    },
     /// Hierarchical labels (SPEC 7): founder tables and records.
     #[command(subcommand)]
     Name(NameCommand),
@@ -579,6 +621,40 @@ fn run() -> Result<()> {
             for (isolate, label) in &summary.labels {
                 out.write_all(spoken_lines(isolate, label)?.as_bytes())?;
             }
+        }
+        Command::Mask {
+            assembly,
+            pileup,
+            output,
+            report,
+            mixture_limit,
+            bwa_version,
+            samtools_version,
+        } => {
+            let s = cast::mask::run(&cast::mask::Options {
+                assembly: &assembly,
+                pileup: &pileup,
+                output: &output,
+                report: &report,
+                mixture_limit_per_mb: mixture_limit,
+                bwa_version: bwa_version.as_deref(),
+                samtools_version: samtools_version.as_deref(),
+            })?;
+            let c = &s.counts;
+            if c.not_in_pileup > 0 {
+                eprintln!(
+                    "warning: {} of {} positions are not in the pileup and were masked \
+                     (no read support); a contig with no reads needs samtools mpileup -aa, \
+                     and a pileup that was cut short looks the same",
+                    c.not_in_pileup, c.bases
+                );
+            }
+            writeln!(out, "bases\t{}", c.bases)?;
+            writeln!(out, "masked_bases\t{}", c.masked())?;
+            writeln!(out, "positions_not_in_pileup\t{}", c.not_in_pileup)?;
+            writeln!(out, "positions_tested\t{}", c.tested)?;
+            writeln!(out, "mixed_positions\t{}", c.mixed)?;
+            writeln!(out, "flag\t{}", s.flag)?;
         }
         Command::Name(NameCommand::Spoken { forms }) => {
             for f in &forms {

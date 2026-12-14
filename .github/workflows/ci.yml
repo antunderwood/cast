@@ -55,11 +55,21 @@ jobs:
         run: cargo test --locked --test feedback_m4
       - name: Name assign feedback test (issue 60)
         run: cargo test --locked --test assign_m4
+      - name: Outbreak tools feedback test (spec issue 81)
+        run: cargo test --locked --release --test feedback_outbreak
       - name: All tests
         run: cargo test --locked
       - uses: actions/setup-python@v5
         with:
           python-version: "3.13"
+      - name: Mask test files match their generator and mask.py (issue 83)
+        run: |
+          d="$RUNNER_TEMP/outbreak"; mkdir -p "$d"
+          python tests/test-files/outbreak/make_pileup.py "$d"
+          for f in asm.fa asm.pileup asm.q20.pileup; do cmp "$d/$f" "tests/test-files/outbreak/$f"; done
+          python analysis/nanopore/scripts/mask.py tests/test-files/outbreak/asm.fa "$d/agreement.fa" \
+            < tests/test-files/outbreak/asm.pileup > /dev/null
+          cmp "$d/agreement.fa" tests/expected/outbreak/mask_py_agreement.fa
       - name: Simulated assemblies (poc/sim.py, seed 20261204)
         run: |
           python -m pip install --quiet numpy==2.5.3
