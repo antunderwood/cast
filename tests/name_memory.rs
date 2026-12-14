@@ -450,9 +450,13 @@ fn memory_and_reads_are_bounded() {
             (acc(g), p)
         })
         .collect();
-    // Bytes of one profile in memory: 24 bytes per site (SPEC 7.9).
-    let per_site = std::mem::size_of::<Site>() + std::mem::size_of::<SitePosition>();
-    assert_eq!(per_site, 24, "bytes per site of a profile in memory");
+    // Bytes of one profile in memory: 32 bytes per site (SPEC 7.9): the site,
+    // its position, and the position order that the filter keeps with the
+    // profile once made (two u32 per site, and one per contig).
+    let per_site = std::mem::size_of::<Site>()
+        + std::mem::size_of::<SitePosition>()
+        + 2 * std::mem::size_of::<u32>();
+    assert_eq!(per_site, 32, "bytes per site of a profile in memory");
     let sites = held.values().map(|p| p.sites().len()).max().unwrap();
     let profile_bytes = per_site * sites;
     // Working memory of one comparison: the most that any pair takes.

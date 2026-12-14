@@ -413,7 +413,7 @@ fn assign(
     public: &[PublicGenome],
     isolates: &[Isolate],
     mixed: &BTreeSet<String>,
-    load: &dyn Fn(&str) -> Result<Profile, NameError>,
+    load: &crate::name::Loader<'_>,
     reads: &AtomicU64,
     provisional: Option<&Provisional>,
     o: &Options,

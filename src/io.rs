@@ -280,6 +280,7 @@ pub fn read_profile(path: &Path) -> Result<Profile, CastIoError> {
         input_type,
         sites,
         positions,
+        by_position: Default::default(),
     })
 }
 
