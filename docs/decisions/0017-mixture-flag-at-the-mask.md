@@ -56,14 +56,47 @@ steps 2 and 3. Where it would found, its label stops at the last level it joined
 merged view and the outbreak query list it, but never join two clusters through it.
 
 The mixture limit is set per species by a calibration study and fixed by the spec
-version. Until then, the count is reported and no genome is flagged unless the lab
-gives a limit.
+version. Until then, the count is reported and no genome is flagged.
+
+### How `cast name` gets the flag (Ant, 2026-12-14, issue 85)
+
+- `cast name build` and `cast name assign` take `--mask-reports DIR`. The report of a
+  genome is `DIR/<accession>.mask.tsv`. For `cast name assign`, the accession of a
+  private isolate is the file stem of its profile, so its report is
+  `DIR/<stem>.mask.tsv`.
+- `cast name` makes the flag again from the counts of the report
+  (`mixed_positions` and `positions_tested`) and the mixture limit of the species.
+  The limit is fixed in the code for each species code, as part of the spec version.
+  `cast name` does not use the `flag` and `mixture_limit` columns of the report. If
+  the `flag` column differs from the flag that `cast name` makes, it writes a
+  warning, and uses its own flag. Thus two labs that use the same spec version give
+  the same flag to the same report, whatever `--mixture-limit` they gave to
+  `cast mask`.
+- No real species has a limit yet. With `--mask-reports`, `cast name` refuses a
+  species that has no limit. Thus no released binary flags a genome. The test
+  species `TST` has a limit (1,000 mixed positions per Mb tested) only in a test
+  build (the cargo feature `test-limits`), as spec issue 81 section 4 asks.
+- With `--mask-reports`, every new genome of the run must have a report. If one or
+  more have none, the run is refused, and the error lists them all. A genome that
+  comes from earlier records (`--previous-records`, or the `--records` of
+  `cast name assign`) keeps the flag of its record.
+- A flagged genome keeps its list of genomes within t at all 8 levels. At a level
+  below its cut, its founder is null. A link to or from a flagged genome joins
+  nothing. Each entry of a flagged genome in a list says `"mixed":true`, so a node
+  that does not hold the record of that genome still does not join through it
+  (record 0013).
+- A flagged private isolate that would found keeps its provisional part. Its label
+  is not published, so the reason to cut a public label does not apply.
 
 ## Consequences
 
 - A mixed culture can no longer join two lineages in the merged view.
 - A mixed genome still has a type that a lab can report, at the levels it joined.
-- A mix with a minor strain under 20% is not counted; it can still add a few false
-  SNPs to d.
+- A minor strain of 10% to 20% is masked but rarely counted. The mask removes the
+  positions where the minor strain differs from the assembly base. This removes true
+  differences to the minor lineage; it does not add SNPs. A minor strain under 10%
+  is usually neither masked nor counted: the assembly base is then usually the base
+  of the major strain.
+- Until a species has a calibrated limit, `--mask-reports` cannot be used for it.
 - Tests: a hand-written pileup with a known count; a hand-built 50:50 mixed genome
   that founds nothing and bridges nothing; byte-identical labels of every other genome.

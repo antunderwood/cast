@@ -207,6 +207,27 @@ enum NameCommand {
         /// profile hash again.
         #[arg(long, value_name = "N", value_parser = clap::value_parser!(u64).range(2..))]
         max_profiles_in_memory: Option<u64>,
+        /// Folder of mask reports of `cast mask` (record 0017, issue 85), one
+        /// per genome of the snapshots, named <accession>.mask.tsv (as
+        /// profiles are <accession>.castp). Every genome of the snapshots must
+        /// have one; the run refuses and lists the missing ones. The flag is
+        /// made again from the report's mixed_positions and positions_tested
+        /// against the mixture limit that the spec version fixes for the
+        /// species; the report's flag and mixture_limit columns are not used
+        /// (a warning says when its flag differs). Refused while the species
+        /// has no limit (not yet set for any real species). A genome above the
+        /// limit gets "flags":["mixed"] in its record: it never founds a
+        /// cluster (where it would, its label stops at the last level it
+        /// joined; its record keeps the lists at every level, with a null
+        /// founder below the cut) and the merged view never joins two
+        /// clusters through it. A report of another spec version is refused.
+        /// The genomes of --previous-records keep the flags their records hold;
+        /// their reports are not read again. Prints mask_reports (reports
+        /// read) and mixed (genomes flagged) after the counts. Warns on stderr
+        /// about each *.mask.tsv in the folder that matches no genome of the
+        /// snapshots (a misnamed report is not used).
+        #[arg(long, value_name = "DIR")]
+        mask_reports: Option<PathBuf>,
     },
     /// Label private isolates against a founder table (SPEC 7.3 steps 2 and 3).
     ///
@@ -276,6 +297,23 @@ enum NameCommand {
         /// checks before any distance, and again in its block.
         #[arg(long, value_name = "N", value_parser = clap::value_parser!(u64).range(2..))]
         max_profiles_in_memory: Option<u64>,
+        /// Folder of mask reports of `cast mask` (record 0017, issue 85), one
+        /// per isolate, named <stem>.mask.tsv, where <stem> is the profile file
+        /// stem (the isolate's name in its record). Every isolate must have
+        /// one; the run refuses and lists the missing ones. The flag is made
+        /// again from the report's counts against the mixture limit that the
+        /// spec version fixes for the species of the table, as for
+        /// `cast name build --mask-reports`; refused while the species has no
+        /// limit. An isolate above the limit gets "mixed" in its flags; the
+        /// merged view never joins two clusters through it. Its label is made
+        /// as without the flag (a private isolate never founds; where it would,
+        /// its label keeps the provisional part). A report of another spec
+        /// version is refused. The public genomes of --records keep the flags
+        /// their records hold; their reports are not read. Prints mask_reports
+        /// and mixed after the counts. Warns on stderr about each *.mask.tsv
+        /// in the folder that matches no isolate given.
+        #[arg(long, value_name = "DIR")]
+        mask_reports: Option<PathBuf>,
         /// Profiles of the private isolates (.castp).
         #[arg(required = true, num_args = 1..)]
         profiles: Vec<PathBuf>,
@@ -359,6 +397,38 @@ fn spoken_lines(isolate: &str, label: &str) -> Result<String> {
         lines.push_str(&format!("spoken\t{isolate}\t{s}\n"));
     }
     Ok(lines)
+}
+
+/// The spoken lines of a record of `cast name build`. A genome flagged mixed
+/// that joined no level from t50 down has a label with no numbered level
+/// (issue 85), so it has no spoken form.
+fn spoken_lines_of(r: &cast::name::Record) -> Result<String> {
+    let t50 = cast::name::LADDER.iter().position(|&t| t == 50).unwrap();
+    // A flagged genome has all 8 levels; the levels it joined have a founder.
+    let joined = r.levels.iter().filter(|l| !l.founder.is_empty()).count();
+    if r.mixed && joined <= t50 {
+        return Ok(String::new());
+    }
+    spoken_lines(&r.accession, &r.label)
+}
+
+/// Warn on stderr about mask reports that match no genome named, and about
+/// reports whose own flag differs from the flag made from the spec's limit
+/// (issue 85).
+fn warn_mask_reports(f: &cast::name_records::MaskFlags, what: &str) {
+    for p in &f.unmatched {
+        eprintln!(
+            "warning: mask report {} matches no {what} of this run; it is not used",
+            p.display()
+        );
+    }
+    for (p, theirs, ours) in &f.disagree {
+        eprintln!(
+            "warning: mask report {} says flag {theirs:?}; with the mixture limit of this \
+             spec version the flag is {ours:?}, which is used",
+            p.display()
+        );
+    }
 }
 
 /// `--max-profiles-in-memory` as a count this machine can hold.
@@ -531,6 +601,7 @@ fn run() -> Result<()> {
             spoken,
             threads,
             max_profiles_in_memory,
+            mask_reports,
         }) => {
             let lists = snapshots
                 .iter()
@@ -573,12 +644,25 @@ fn run() -> Result<()> {
                 threads: threads as usize,
                 max_profiles: max_profiles_in_memory.map(profiles_limit).transpose()?,
             };
-            let (table, recs) = cast::name::build(&species, previous, &lists, &load, res)?;
+            // Mask reports (issue 85): read before any distance.
+            let new_accessions = lists
+                .iter()
+                .flat_map(|l| l.genomes.iter().map(|g| g.accession.as_str()));
+            let flags = mask_reports
+                .as_deref()
+                .map(|dir| cast::name_records::read_mask_flags(dir, &species, new_accessions))
+                .transpose()?;
+            if let Some(f) = &flags {
+                warn_mask_reports(f, "genome");
+            }
+            let mixed = flags.as_ref().map(|f| f.mixed.clone()).unwrap_or_default();
+            let (table, recs) =
+                cast::name::build_flagged(&species, previous, &lists, &mixed, &load, res)?;
             // Spoken forms before any file is written: a label they cannot read
             // stops the run with nothing on disk.
             let spoken = if spoken {
                 recs.iter()
-                    .map(|r| spoken_lines(&r.accession, &r.label))
+                    .map(spoken_lines_of)
                     .collect::<Result<String>>()?
             } else {
                 String::new()
@@ -589,6 +673,10 @@ fn run() -> Result<()> {
             cast::name::write_founder_table(&output, &table)?;
             writeln!(out, "genomes\t{}", recs.len())?;
             writeln!(out, "founders\t{}", table.rows.len())?;
+            if let Some(f) = &flags {
+                writeln!(out, "mask_reports\t{}", f.reports)?;
+                writeln!(out, "mixed\t{}", f.mixed.len())?;
+            }
             out.write_all(spoken.as_bytes())?;
         }
         Command::Name(NameCommand::Assign {
@@ -602,9 +690,10 @@ fn run() -> Result<()> {
             output,
             threads,
             max_profiles_in_memory,
+            mask_reports,
             profiles,
         }) => {
-            let summary = cast::name_assign::run(&cast::name_assign::Options {
+            let options = cast::name_assign::Options {
                 table: &table,
                 founders: &founders,
                 records: &records,
@@ -615,9 +704,16 @@ fn run() -> Result<()> {
                 output: &output,
                 threads: threads as usize,
                 max_profiles: max_profiles_in_memory.map(profiles_limit).transpose()?,
-            })?;
+            };
+            let summary =
+                cast::name_assign::run_with_mask_reports(&options, mask_reports.as_deref())?;
             writeln!(out, "isolates\t{}", summary.isolates)?;
             writeln!(out, "provisional\t{}", summary.provisional)?;
+            if let Some(f) = &summary.mask_reports {
+                warn_mask_reports(f, "isolate");
+                writeln!(out, "mask_reports\t{}", f.reports)?;
+                writeln!(out, "mixed\t{}", f.mixed.len())?;
+            }
             for (isolate, label) in &summary.labels {
                 out.write_all(spoken_lines(isolate, label)?.as_bytes())?;
             }

@@ -139,6 +139,7 @@ name = "cast"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "cast",
  "clap",
  "flate2",
  "proptest",

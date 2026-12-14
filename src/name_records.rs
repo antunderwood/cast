@@ -9,7 +9,7 @@ use crate::name::{
     check_spec, check_table, order_key, read_founder_table, FounderTable, NameError, PublicGenome,
     LADDER,
 };
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
 
@@ -151,6 +151,7 @@ pub fn read_public_records(
                 }));
             }
             let g = public_genome(&v).map_err(bad)?;
+            let mixed = record_mixed(&v).map_err(bad)?;
             if !snap_index.contains_key(g.snapshot_id.as_str()) {
                 return Err(bad(format!(
                     "{}: snapshot {} is not in the founder table; give the records of the \
@@ -158,7 +159,12 @@ pub fn read_public_records(
                     g.accession, g.snapshot_id
                 )));
             }
+            // A genome flagged `mixed` has no founder below the last level it
+            // joined (issue 85); any other record has one at every level.
             for (level, f) in g.founders.iter().enumerate() {
+                if f.is_empty() && mixed {
+                    continue;
+                }
                 let ok = rows
                     .get(f.as_str())
                     .is_some_and(|&r| table.rows[r].founds_at <= level);
@@ -213,9 +219,33 @@ fn public_genome(v: &Json) -> Result<PublicGenome, String> {
         return Err(format!("expected {} levels", LADDER.len()));
     }
     check_level_ts(levels)?;
+    let mixed = record_mixed(v)?;
+    // A genome flagged `mixed` has no founder (null) below the last level it
+    // joined (issue 85); every other founder is a non-empty accession.
     let mut founders: [String; 8] = Default::default();
+    let mut cut = false;
     for (i, l) in levels.iter().enumerate() {
-        founders[i] = json_string(l, "founder")?;
+        match l.get("founder") {
+            Some(Json::Null) if mixed => cut = true,
+            Some(Json::Null) => {
+                return Err(format!(
+                    "level t{}: founder is null, but the record is not flagged mixed",
+                    LADDER[i]
+                ))
+            }
+            _ => {
+                founders[i] = json_string(l, "founder")?;
+                if founders[i].is_empty() {
+                    return Err(format!("level t{}: the founder is empty", LADDER[i]));
+                }
+                if cut {
+                    return Err(format!(
+                        "level t{}: a founder after a level with none",
+                        LADDER[i]
+                    ));
+                }
+            }
+        }
     }
     Ok(PublicGenome {
         accession: json_string(v, "accession")?,
@@ -223,7 +253,222 @@ fn public_genome(v: &Json) -> Result<PublicGenome, String> {
         snapshot_id: json_string(v, "snapshot_id")?,
         first_public_date: json_string(v, "first_public_date")?,
         founders,
+        mixed,
     })
+}
+
+/// The words of the `flags` list of a record; none if it has no such key (a
+/// record of `cast name build` without a flag). A word other than `ont-only`
+/// and `mixed`, or one given twice, is refused.
+pub(crate) fn record_flags(v: &Json) -> Result<Vec<String>, String> {
+    let Some(list) = v.get("flags") else {
+        return Ok(Vec::new());
+    };
+    let Json::Arr(items) = list else {
+        return Err("flags must be a list".into());
+    };
+    let mut out: Vec<String> = Vec::new();
+    for w in items {
+        match w {
+            Json::Str(x) if (x == "ont-only" || x == "mixed") && !out.contains(x) => {
+                out.push(x.clone())
+            }
+            _ => return Err(format!("flags: {w:?} is not a known word, or is repeated")),
+        }
+    }
+    Ok(out)
+}
+
+/// The record has the flag `mixed` (record 0017, issue 85).
+pub(crate) fn record_mixed(v: &Json) -> Result<bool, String> {
+    Ok(record_flags(v)?.iter().any(|w| w == "mixed"))
+}
+
+/// The file name of the mask report of a genome in a `--mask-reports` folder:
+/// `<accession>.mask.tsv`, as the profile is `<accession>.castp` (issue 85).
+/// For a private isolate the accession is the profile file stem.
+pub const MASK_REPORT_SUFFIX: &str = ".mask.tsv";
+
+/// The mixture limit of a species, in mixed positions per Mb of tested
+/// positions (record 0017): fixed by the spec version, per species code. A
+/// genome above it is flagged `mixed`. `None`: not yet set (no calibration
+/// yet), so no genome of that species can be flagged. Today it is unset for
+/// every real species. The test species `TST` has a limit only in builds with
+/// the feature `test-limits`, which only the tests switch on (spec issue 81
+/// section 4), so no released binary flags anything.
+pub fn mixture_limit_per_mb(species: &str) -> Option<f64> {
+    match species {
+        #[cfg(feature = "test-limits")]
+        "TST" => Some(TEST_MIXTURE_LIMIT_PER_MB),
+        _ => None,
+    }
+}
+
+/// The test-only mixture limit of `TST` (feature `test-limits`).
+#[cfg(feature = "test-limits")]
+pub const TEST_MIXTURE_LIMIT_PER_MB: f64 = 1000.0;
+
+/// What a folder of mask reports gives for the genomes of one run (issue 85).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct MaskFlags {
+    /// The genomes flagged `mixed`: mixed positions per Mb of tested positions
+    /// above the species limit.
+    pub mixed: BTreeSet<String>,
+    /// Reports read: one per genome named.
+    pub reports: usize,
+    /// Files `*.mask.tsv` in the folder that match no genome named, sorted
+    /// (a misnamed report, or one of a genome of another run). Not read.
+    pub unmatched: Vec<PathBuf>,
+    /// Reports whose own `flag` column differs from the flag made here
+    /// (made with another limit): (report, its flag, the flag made here).
+    /// The flag made here is used.
+    pub disagree: Vec<(PathBuf, String, String)>,
+}
+
+/// The genomes among `accessions` that are flagged `mixed` by their mask
+/// report, written by `cast mask` (record 0017, issue 85). The report of a
+/// genome is `<dir>/<accession>.mask.tsv`. The flag is made again here from
+/// the report's mixed positions and tested positions and the limit of the
+/// species fixed by the spec version ([`mixture_limit_per_mb`]), with the rule
+/// of `cast mask`: mixed x 1,000,000 > limit x tested. The report's own
+/// `flag` and `mixture_limit` columns are not used. The other `*.mask.tsv`
+/// files of the folder are listed in [`MaskFlags::unmatched`], so that a
+/// caller can warn about a misnamed report.
+///
+/// Refused, with the file: a species with no limit yet; a folder that does
+/// not exist; a genome with no report (all are listed); a report that is not
+/// the layout of `cast mask` (the magic line, the column line, one row of
+/// values); a report of another spec version (CLAUDE.md: an artefact of
+/// another version is never used); counts that are not whole numbers.
+pub fn read_mask_flags<'a>(
+    dir: &Path,
+    species: &str,
+    accessions: impl IntoIterator<Item = &'a str>,
+) -> Result<MaskFlags, NameError> {
+    let limit =
+        mixture_limit_per_mb(species).ok_or_else(|| NameError::NoMixtureLimit(species.into()))?;
+    if !dir.is_dir() {
+        return Err(NameError::Io {
+            path: dir.to_path_buf(),
+            source: std::io::Error::new(
+                std::io::ErrorKind::NotFound,
+                "mask report folder does not exist",
+            ),
+        });
+    }
+    let mut out = MaskFlags::default();
+    let mut named: HashSet<String> = HashSet::new();
+    let mut missing: Vec<&str> = Vec::new();
+    let mut paths = Vec::new();
+    for acc in accessions {
+        let file = format!("{acc}{MASK_REPORT_SUFFIX}");
+        let path = dir.join(&file);
+        named.insert(file);
+        if path.is_file() {
+            paths.push((acc, path));
+        } else {
+            missing.push(acc);
+        }
+    }
+    if !missing.is_empty() {
+        return Err(NameError::MaskReportsMissing {
+            dir: dir.to_path_buf(),
+            missing: missing.join(", "),
+        });
+    }
+    for (acc, path) in paths {
+        let (counts, flag_column) = read_mask_counts(&path)?;
+        out.reports += 1;
+        let flag = crate::mask::flag(&counts, Some(limit));
+        if flag == "mixed" {
+            out.mixed.insert(acc.to_string());
+        }
+        if flag_column != flag {
+            out.disagree.push((path, flag_column, flag.to_string()));
+        }
+    }
+    let io = |source| NameError::Io {
+        path: dir.to_path_buf(),
+        source,
+    };
+    for entry in std::fs::read_dir(dir).map_err(io)? {
+        let name = entry.map_err(io)?.file_name();
+        let name = name.to_string_lossy();
+        if name.ends_with(MASK_REPORT_SUFFIX) && !named.contains(name.as_ref()) {
+            out.unmatched.push(dir.join(name.as_ref()));
+        }
+    }
+    out.unmatched.sort();
+    Ok(out)
+}
+
+/// The mixed and tested positions of one mask report, and its `flag` column.
+fn read_mask_counts(path: &Path) -> Result<(crate::mask::MaskCounts, String), NameError> {
+    let bad = |line: usize, reason: String| NameError::Format {
+        path: path.to_path_buf(),
+        line,
+        reason,
+    };
+    let text = std::fs::read_to_string(path).map_err(|source| NameError::Io {
+        path: path.to_path_buf(),
+        source,
+    })?;
+    let lines: Vec<&str> = text.lines().collect();
+    let magic = crate::mask::REPORT_MAGIC;
+    if lines.first() != Some(&magic) {
+        return Err(bad(
+            1,
+            format!("expected {magic:?}: not a mask report of cast mask"),
+        ));
+    }
+    let columns = crate::mask::REPORT_COLUMNS.join("\t");
+    if lines.get(1) != Some(&columns.as_str()) {
+        return Err(bad(2, "expected the column line of cast mask".into()));
+    }
+    if lines.len() != 3 {
+        return Err(bad(
+            lines.len().min(3),
+            format!(
+                "expected 3 lines (magic, columns, one row), found {}",
+                lines.len()
+            ),
+        ));
+    }
+    let values: Vec<&str> = lines[2].split('\t').collect();
+    if values.len() != crate::mask::REPORT_COLUMNS.len() {
+        return Err(bad(
+            3,
+            "the row and the column line differ in fields".into(),
+        ));
+    }
+    let value = |name: &str| {
+        let i = crate::mask::REPORT_COLUMNS
+            .iter()
+            .position(|c| *c == name)
+            .expect("a column of cast mask");
+        values[i]
+    };
+    check_spec(
+        format!("mask report {}", path.display()),
+        value("spec_version"),
+    )?;
+    let count = |name: &str| -> Result<u64, NameError> {
+        let v = value(name);
+        v.bytes()
+            .all(|b| b.is_ascii_digit())
+            .then(|| v.parse().ok())
+            .flatten()
+            .ok_or_else(|| bad(3, format!("{name} must be a whole number, not {v:?}")))
+    };
+    let counts = crate::mask::MaskCounts {
+        mixed: count("mixed_positions")?,
+        tested: count("positions_tested")?,
+        ..Default::default()
+    };
+    if counts.mixed > counts.tested {
+        return Err(bad(3, "mixed_positions is above positions_tested".into()));
+    }
+    Ok((counts, value("flag").to_string()))
 }
 
 /// A small JSON value: enough to read the records that `cast` writes.

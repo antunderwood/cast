@@ -21,8 +21,18 @@ flate2 = "1.1"
 sha2 = "0.11"
 thiserror = "2.0"
 
+[features]
+# Test-only mixture limit for the species code TST (record 0017, issue 85).
+# Never in a released binary: it is switched on only through the
+# dev-dependency below, so `cargo test` and `cargo clippy --all-targets`
+# have it and `cargo build` and `cargo install` do not.
+test-limits = []
+
 [dev-dependencies]
 proptest = "1.12"
+# This crate with the test-only features, for the tests (spec issue 81
+# section 4: test-only values are built only under a test feature).
+cast = { path = ".", features = ["test-limits"] }
 
 [[bench]]
 name = "profile"
