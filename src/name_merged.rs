@@ -139,6 +139,10 @@ pub struct JoinRow {
     /// genome flagged `mixed` at one end (issue 85), so the join is not made;
     /// `links` and the genomes then count those links.
     pub joined: bool,
+    /// The links that hold the join (or, for a join not made, the links with
+    /// a flagged genome), each as (genome of cluster a, genome of cluster b),
+    /// sorted. Used by the outbreak query for its paths (issue 86).
+    pub pairs: Vec<(String, String)>,
     /// The group of the join; for a join not made, the group of cluster a
     /// (the text writes `NA`).
     pub group: String,
@@ -193,6 +197,8 @@ fn place(src: &Source) -> String {
 #[derive(Default)]
 struct JoinLinks<'a> {
     pairs: BTreeSet<(&'a str, &'a str)>,
+    /// The same links, each as (genome of cluster a, genome of cluster b).
+    sided: BTreeSet<(&'a str, &'a str)>,
     /// Genomes of the cluster with the smaller row, and of the other one.
     a: BTreeSet<&'a str>,
     b: BTreeSet<&'a str>,
@@ -382,6 +388,7 @@ pub fn merge(table: FounderTable, records: &[RecordLinks]) -> Result<Merged, Nam
                 };
                 let j = held.entry((own.min(c), own.max(c))).or_default();
                 j.pairs.insert((x.min(y), x.max(y)));
+                j.sided.insert(if own < c { (x, y) } else { (y, x) });
                 let (side_own, side_c) = if own < c {
                     (&mut j.a, &mut j.b)
                 } else {
@@ -453,6 +460,11 @@ pub fn merge(table: FounderTable, records: &[RecordLinks]) -> Result<Merged, Nam
                 genomes_a: j.a.len(),
                 genomes_b: j.b.len(),
                 joined,
+                pairs: j
+                    .sided
+                    .iter()
+                    .map(|&(x, y)| (x.to_string(), y.to_string()))
+                    .collect(),
                 group: state.rows[g].accession.clone(),
                 group_number: number[g],
             });
@@ -638,7 +650,7 @@ fn levels_expected_private(v: &Json) -> Result<usize, String> {
     }
 }
 
-fn links_of(v: &Json, source: Source) -> Result<RecordLinks, String> {
+pub(crate) fn links_of(v: &Json, source: Source) -> Result<RecordLinks, String> {
     let raw = json_list(v, "levels")?;
     let want = levels_expected(v)?;
     let mixed = record_mixed(v)?;

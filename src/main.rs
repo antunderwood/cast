@@ -351,6 +351,64 @@ enum NameCommand {
         #[arg(long)]
         joins: Option<PathBuf>,
     },
+    /// Outbreak candidates at a level (issue 86): which genomes are candidates
+    /// for the same outbreak as this isolate, or as the cluster of this label?
+    ///
+    /// A genome B is a candidate for isolate A at level t when A and B have the
+    /// same founder at t (same_cluster); or B is in the within_t list of A's
+    /// record at t, or A is in B's (listed_within_t); or B is in A's merged
+    /// group at t (merged_group), as `cast name merged` makes it: no join
+    /// through a genome flagged mixed. Each genome is given once per level,
+    /// with the first of these relations that holds, and with d and n from the
+    /// record that lists the pair (NA where no record lists it). A
+    /// merged_group row gives the genomes that hold the joins on a shortest
+    /// path from the query's cluster, two per join (near side, far side).
+    ///
+    /// Every row is a candidate only (SPEC 7.7). A genome that is not in the
+    /// output carries no claim: nothing is ruled out. Confirm a candidate by a
+    /// direct d after a private exchange.
+    ///
+    /// A label (full, or cut, without a provisional part; free text after a
+    /// space is not used) names one cluster at each level it numbers, and at
+    /// each coarser level through the founder table. The query gives its
+    /// members (same_cluster), every genome outside it that a list pairs with
+    /// a member (listed_within_t, with d of that pair and the member in path;
+    /// this finds a flagged genome that has no cluster) and its merged group.
+    /// A level finer than the label is listed in the header line
+    /// #levels_not_answered. A private isolate at a level where it would
+    /// found has no list there; its candidates there are the genomes of its
+    /// finest list within t.
+    ///
+    /// Not searched (the header says so): pairs that share under 90% of the
+    /// smaller profile's sites (in no list, SPEC 7.3), pairs of private
+    /// isolates of two labs, and genomes without records. A same_cluster or
+    /// merged_group row with d NA can be more than t apart (SPEC 7.9). Writes
+    /// a TSV (magic line #cast_query<TAB>1). The output does not depend on the
+    /// order of the records.
+    Query {
+        /// Founder table (record 0013) that holds every founder the records name.
+        #[arg(long)]
+        table: PathBuf,
+        /// Records files (JSON lines) of `cast name build` or `cast name
+        /// assign`: all the published records of the runs that made the
+        /// table, plus any private records.
+        #[arg(long, required = true, num_args = 1..)]
+        records: Vec<PathBuf>,
+        /// The genome asked about: an accession with a record (for a private
+        /// isolate, its profile file stem).
+        #[arg(long, conflicts_with = "label", required_unless_present = "label")]
+        accession: Option<String>,
+        /// The cluster asked about: a label such as TST1-L1:3.3.3.
+        #[arg(long)]
+        label: Option<String>,
+        /// Levels, comma separated, from the ladder 250,100,50,25,10,5,2,0
+        /// (spec issue 81, open question 2: t5 and t2 by default).
+        #[arg(long, default_value = "5,2")]
+        levels: String,
+        /// Output (TSV).
+        #[arg(short, long)]
+        output: PathBuf,
+    },
     /// Check spoken labels such as "SAL1 t5 140022-4" (SPEC 7.5).
     ///
     /// A spoken label names one level of a label: species code and spec major
@@ -764,6 +822,74 @@ fn run() -> Result<()> {
                     s.t(),
                     s.number()
                 )?;
+            }
+        }
+        Command::Name(NameCommand::Query {
+            table,
+            records,
+            accession,
+            label,
+            levels,
+            output,
+        }) => {
+            let target = match (accession, label) {
+                (Some(a), None) => cast::name_query::Target::Accession(a),
+                (None, Some(l)) => cast::name_query::Target::Label(l),
+                _ => unreachable!("clap requires exactly one of --accession and --label"),
+            };
+            let levels = cast::name_query::parse_levels(&levels)?;
+            let q = cast::name_query::run(&cast::name_query::Options {
+                table: &table,
+                records: &records,
+                target,
+                levels,
+                output: &output,
+            })?;
+            // Distinct candidate genomes over all levels answered.
+            let candidates: std::collections::BTreeSet<&str> = q
+                .rows
+                .iter()
+                .filter(|r| r.relation != cast::name_query::Relation::Query)
+                .map(|r| r.accession.as_str())
+                .collect();
+            let not_answered: Vec<String> = q.not_answered.iter().map(|t| t.to_string()).collect();
+            writeln!(out, "candidates\t{}", candidates.len())?;
+            writeln!(
+                out,
+                "levels_not_answered\t{}",
+                if not_answered.is_empty() {
+                    "-".to_string()
+                } else {
+                    not_answered.join(",")
+                }
+            )?;
+            writeln!(out, "listed_without_record\t{}", q.unrecorded)?;
+            writeln!(
+                out,
+                "founders_without_record\t{}",
+                q.founders_without_record
+            )?;
+            if q.founders_without_record > 0 {
+                eprintln!(
+                    "warning: {} founders of the table have no record in the records given: \
+                     the records of a run are missing, so candidates can be missed",
+                    q.founders_without_record
+                );
+            }
+            if !not_answered.is_empty() {
+                eprintln!(
+                    "warning: levels {} not answered: the label is cut above them, or the \
+                     private record has no level there (it would found). No candidate at \
+                     these levels is not a claim that there is none",
+                    not_answered.join(",")
+                );
+            }
+            if q.unrecorded > 0 {
+                eprintln!(
+                    "warning: {} genomes are listed without a record of their own: the records \
+                     are not complete, so a candidate can be missed",
+                    q.unrecorded
+                );
             }
         }
         Command::Name(NameCommand::Merged {

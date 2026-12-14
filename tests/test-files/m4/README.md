@@ -529,3 +529,111 @@ table, all the published records and the profile of every public genome (I
 too), not only the founder profiles: each record lists every public genome
 within `t`, so the isolate is compared with each of them. That the table built
 in two runs equals the table of one run is shown by `tests/feedback_m4.rs`.
+
+## Outbreak query (issue 86)
+
+Worked out by hand from the tables above ("Leader rule by hand", "Genomes
+within t and the merged view") by the implementer before the code was
+written, and checked again against those tables by a separate reviewer. Ant
+has not yet signed these values off. `tests/feedback_outbreak.rs` checks
+these rows. The rows for a label query and for a private isolate below its
+levels were changed after the review (see "By label" and "Private isolate
+O").
+
+A genome B is a candidate for A at level t when B has A's founder at t
+(`same_cluster`), or B is in A's list at t or A in B's (`listed_within_t`), or
+B is in A's merged group at t (`merged_group`). Each genome is given once per
+level, with the first of these that holds. `d` and `n` come from the record
+that lists the pair; `NA` where no record lists it. A `merged_group` row
+gives the genomes that hold the joins on a shortest path from the query's
+cluster, two per join: the genome on the query's side first. Rows are in
+order of level, then relation, then the order key.
+
+**I at t5 and t2 (the default levels).** I's founder is C at both levels.
+At t5, C's cluster is C, D, H and I. At t2 it is C, H and I (D founds at
+t2). I's lists (C, D and H at t5; C and H at t2) name only genomes of its own
+cluster, no record lists I, and no join is made at t5 or t2. So every
+candidate is `same_cluster`, with `d` from I's list and `n = 59,970 - 30 x d`:
+
+| t | Genome | Relation | filtered d | d | n | filtered n |
+| --- | --- | --- | --- | --- | --- | --- |
+| 5 | I | query | | | | |
+| 5 | C | same_cluster | 1 | 1 | 59,940 | 59,940 |
+| 5 | D | same_cluster | 5 | 5 | 59,820 | 59,820 |
+| 5 | H | same_cluster | 0 | 0 | 59,970 | 59,970 |
+| 2 | I | query | | | | |
+| 2 | C | same_cluster | 1 | 1 | 59,940 | 59,940 |
+| 2 | H | same_cluster | 0 | 0 | 59,970 | 59,970 |
+
+D is not a candidate for I at t2: `d(D, I)` is 5, D has its own t2 cluster,
+and no join links C and D at t2.
+
+**F at t50.** F's t50 cluster has F only. G lists F (15), so G is
+`listed_within_t` (`n = 59,520`). The join of A and F at t50 (link G-F) puts
+A's t50 cluster in F's merged group: A, C, D, H, I and J, each with path
+`TEST_F.1,TEST_G.1` (F on F's side, G on A's side). G is in A's cluster too,
+but it is given once, as `listed_within_t`. No record lists F with A, C, D,
+H, I or J at t50 (F is 60 or more from each), so their `d` is `NA`.
+
+**J at t50.** J's founder is A. Its cluster: A, C, D, G, H and I, with
+filtered `d` from J's list: 3, 33, 37, 48, 34 and 34. F is `merged_group`
+with path `TEST_G.1,TEST_F.1` (G on J's side). F-J is 62, so no record lists
+it: `NA`.
+
+J's row for A has every column: filtered `d` 3, `d` 23 (the filter removes
+J's block), `n` 59,489, filtered `n` 57,481 (from `cast dist`; the filter
+removes 2,008 shared sites).
+
+**G at t50.** G's founder is A. Its cluster: A (45, G's list), C, D, H, I
+and J (J lists G, 48). C, D, H and I are 75 to 79 SNPs from G: more than 50,
+though each is within 50 of the founder A (two genomes of one cluster can be
+up to 2t apart, SPEC 7.9). They are `same_cluster` with `d` `NA`: no record
+lists the pair. F is `listed_within_t` (15).
+
+**A at t0.** E is 0 SNPs from A, but the pair shares 50,941 sites, under 90%
+of 59,970 (the n rule of SPEC 7.3 step 3). No list holds the pair, so E is not
+returned. The header line `#not_searched` says that such pairs are not
+searched.
+
+**B at t250 and t0.** B is in no list and its cluster has no other genome
+at any level: the output has B's query rows only. That says nothing about
+any other genome: the output never rules a genome out.
+
+**By label.** A label names one cluster at each level it numbers. A level
+coarser than t50 takes the cluster of the label's finest founder in the
+founder table. A level finer than the label is not answered. The query gives
+the members of the cluster (`same_cluster`, `d` `NA`), then every genome
+outside the cluster that a list pairs with a member (`listed_within_t`, with
+`d` of that pair and the member in `path`; the closest member where several
+are listed), then the merged group. The second part was added after the
+review: record 0017 says that the outbreak query lists a flagged genome, and
+a flagged genome below its cut has no cluster, so only a list finds it.
+
+| Label | Levels | Cluster | Rows |
+| --- | --- | --- | --- |
+| `TST1-L1:3.3.3` | 5, 2 | C at t5; t2 not answered | C, D, H, I `same_cluster` |
+| `TST1-L1:6` | 25 | G (t25 number 6, inside A at t50) | G `same_cluster`; F `listed_within_t` (15, path `TEST_G.1`) |
+| `TST1-L4` | 100, 50 | t100: F's t100 founder, A; t50: F | t100: A, C, D, F, G, H, I, J `same_cluster`; t50: F `same_cluster`, G `listed_within_t` (15, path `TEST_F.1`), then A, C, D, H, I, J `merged_group`, path `TEST_F.1,TEST_G.1` |
+
+Refused: `TST1-L2:3` (t25 cluster 3 is C, inside A at t50, not inside B);
+`TST1-L9` (no t50 founder 9); a label with a provisional part; another spec
+major version (`TST2`) or species (`SAL1`); the bare `TST1` (it names no
+cluster).
+
+**Private isolate O** (`cast name assign`, counter 4). O joins C at t2 and
+would found at t0. At t2 its candidates are C, H and I (C's t2 cluster,
+`d` 1, 2 and 2 from O's list). Its record has no t0 level, but its t2 list
+holds every public genome that passes the n rule within 2, so the genomes
+within 0 are those of that list with filtered `d` 0: none. So t0 is answered
+with the query row only. (First version: t0 not answered. Changed after the
+review.) No isolate of this set has a genome of its finest list within the
+finer level, so this set does not test a row made this way.
+
+**The mixed genome M** (tests/test-files/outbreak/mixed, M flagged). M's
+cluster is A at t250 to t5; below t5 it has none. M at t5: A and J
+(`same_cluster`, `d` 3 and 0), B (`listed_within_t`, `d` 0, from M's list).
+At t2: B (M's list) and J (J lists M), both `listed_within_t`. B at t5: M is
+`listed_within_t` with the flag `mixed`, but A's cluster is not in B's merged
+group: the join A-B that only M holds is not made. By label: B's t5 cluster
+(`TST1-L2:2.2.2`) gives B, then M (`listed_within_t`, 0, path `TEST_B.1`);
+J's t2 cluster (`TST1-L1:1.1.1.8`) gives J, then M (0, path `TEST_J.1`).
