@@ -1,0 +1,8 @@
+t	ref_cluster	dated_cases	gap_days	before	after	same_label	same_merged_group_at_return	return_genome	nearest_before_cast_d
+25	1957	2	118	1	1	True	True	GCA_008848225.1	1
+25	2080	2	169	1	1	True	True	GCA_008848665.1	2
+25	87	12	212	11	1	False	False	GCA_007196215.1	67
+10	1957	2	118	1	1	True	True	GCA_008848225.1	1
+10	2080	2	169	1	1	True	True	GCA_008848665.1	2
+5	1957	2	118	1	1	True	True	GCA_008848225.1	1
+5	2080	2	169	1	1	True	True	GCA_008848665.1	2

@@ -1,0 +1,9 @@
+t	true_returns	cast_within_t	same_label	merged_only	no_link
+250	94	94	94	0	0
+100	94	94	84	10	0
+50	84	83	74	9	1
+25	57	57	49	8	0
+10	25	25	23	2	0
+5	13	13	9	4	0
+2	6	6	6	0	0
+0	0	0	0	0	0
