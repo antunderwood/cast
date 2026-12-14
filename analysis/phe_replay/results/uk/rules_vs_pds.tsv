@@ -1,0 +1,25 @@
+t	scheme	clusters	largest	widest_cast_d	pairs_within_t	within_t_split	ref_pairs	ref_split	ref_join	ref_ari
+250	leader	8	106	>250	9789	254				
+250	nearest	6	168	>250	9789	1703				
+250	merged	4	223	>250	9789	0				
+100	leader	32	53	>250	3534	1308				
+100	nearest	18	133	>250	3534	191				
+100	merged	13	164	>250	3534	0				
+50	leader	91	8	57	547	186	557	203	11	0.7646
+50	nearest	56	54	>250	547	51	557	40	1392	0.4029
+50	merged	44	95	>250	547	0	557	36	4463	0.1613
+25	leader	130	8	33	294	54				
+25	nearest	106	13	>250	294	2				
+25	merged	104	16	>250	294	0				
+10	leader	168	5	15	145	19				
+10	nearest	157	6	>250	145	2				
+10	merged	156	6	>250	145	0				
+5	leader	193	5	6	87	10				
+5	nearest	186	5	>250	87	1				
+5	merged	185	5	>250	87	0				
+2	leader	205	5	3	62	4				
+2	nearest	202	5	3	62	1				
+2	merged	201	5	4	62	0				
+0	leader	224	3	0	35	4				
+0	nearest	221	3	1	35	1				
+0	merged	220	3	2	35	0				

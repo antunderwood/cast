@@ -17,15 +17,23 @@ Reproduce (work directory outside the repo; about 6 h on 4 cores for the 146 set
    scheme (chewie-NS species 14, schema 1, 8,558 loci), then `wgmlst.py`.
 8. `dist_agree.py` compares CAST d with the Snippy distance of the M6 study and
    the wgMLST allele distance.
+9. HierCC: `hiercc_address.py` turns an EnteroBase export (cgMLST V2 + HierCC V1)
+   into a reference address for `compare.py`.
+10. Returning outbreaks (UKHSA, PRJNA248792): `uk_select.py` (seed 20261211),
+    `uk_ncbi_dist.py` (NCBI cluster-VCF SNP distances), then steps 3 to 7, then
+    `uk_returns.py WORK NCBI_DIST OUT`. `mixcheck.sh` counts mixed read positions.
 
-Tables: results/masked and results/unmasked. The report follows.
+Reports: this file (146 QC set), UK_RETURNS.md (UK returning outbreaks, 251 genomes),
+PHE525.md (all 525 PHE genomes, masked).
+
+Tables: results/masked, results/unmasked, results/uk and results/phe525. The report follows.
 
 # PHE S. Enteritidis replay, 146 QC genomes, month by month
 
 - Date: 2026-12-11. Asked by: Ant.
 - Data: the 146 QC-pass isolates of the M6 study (PHE, 2012 to 2015; 116 of them in one 2014 outbreak cluster). NCBI SKESA assemblies (GCA), masked with each isolate's own reads (SPEC 7.2, agreement rule). 21 monthly snapshots, by sample date.
-- References: SnapperDB SNP addresses (PHE table), wgMLST (INNUENDO Salmonella scheme, 8,558 loci, chewBBACA 3.5.4), and a read-based SNP distance (Snippy on the own closed reference, M6 study). HierCC is not done yet: EnteroBase is not reachable from here.
-- Code and tables: analysis/phe_replay (uncommitted).
+- References: SnapperDB SNP addresses (PHE table), wgMLST (INNUENDO Salmonella scheme, 8,558 loci, chewBBACA 3.5.4), and a read-based SNP distance (Snippy on the own closed reference, M6 study). HierCC: added later from an EnteroBase export (results/masked/cmp_hc).
+- Code and tables: analysis/phe_replay.
 
 ## 1. What this means for outbreak calls
 
@@ -86,4 +94,4 @@ Widest cluster of the references, in CAST SNPs: SnapperDB t5 23, t0 7; wgMLST t5
 - One serovar, one dense outbreak, 146 genomes. Do not generalise from this set.
 - SnapperDB clusters come from the full PHE database; this subset lacks the isolates that bridge some SnapperDB clusters.
 - The Snippy distance is not independent truth: it uses one reference and calls only the core.
-- HierCC is still to do (needs EnteroBase). The 525 set and returning outbreaks wait on Ant's choice of data.
+- HierCC, the full 525 set and returning outbreaks: see results/masked/cmp_hc, PHE525.md and UK_RETURNS.md.
