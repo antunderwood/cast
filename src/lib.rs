@@ -11,6 +11,7 @@
 
 pub mod distance;
 pub mod io;
+pub mod mask;
 pub mod name;
 pub mod name_assign;
 pub mod name_merged;
