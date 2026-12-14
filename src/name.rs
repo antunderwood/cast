@@ -147,6 +147,8 @@ pub enum NameError {
     CounterLocked { lock: PathBuf, counter: PathBuf },
     #[error("merged view: {0}")]
     Merged(String),
+    #[error("query: {0}")]
+    Query(String),
     /// An error found in one record of a records file.
     #[error("{}, line {line}: {source}", path.display())]
     InRecord {

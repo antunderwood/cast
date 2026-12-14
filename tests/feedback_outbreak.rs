@@ -1409,3 +1409,557 @@ fn merged_view_without_the_flagged_record_never_bridges() {
     let want = "50\tTEST_A.1\t1\tTEST_B.1\t2\t1\t1\t1\tbridge\tTEST_A.1\t1";
     assert!(body(&joins).contains(&want), "{joins}");
 }
+
+// ---------------------------------------------------------------------------
+// Issue 86: `cast name query`, outbreak candidates at a level (spec issue 81,
+// rules 1 to 4). The expected rows are copied from the hand work in
+// tests/test-files/m4/README.md, section "Outbreak query (issue 86)", and from
+// tests/test-files/outbreak/mixed/README.md for the mixed genome M.
+
+/// `cast name query`; returns the output text.
+fn name_query(test: &str, table: &Path, records: &[&Path], extra: &[&str]) -> String {
+    let d = tmp(test);
+    let out = d.join("query.tsv");
+    let mut args = vec!["name", "query", "--table", s(table), "--records"];
+    args.extend(records.iter().map(|p| s(p)));
+    args.extend(extra);
+    args.extend(["-o", s(&out)]);
+    ok(&args);
+    let text = fs::read_to_string(&out).unwrap();
+    // Rule 2, on every query: the header says candidates only, and no word
+    // rules a genome out.
+    assert!(
+        text.contains("\n#note\tcandidates only; confirm by direct d (SPEC 7.7)\n"),
+        "{text}"
+    );
+    let low = text.to_lowercase();
+    assert!(
+        !low.contains("exclu") && !low.contains("ruled out"),
+        "{text}"
+    );
+    text
+}
+
+/// Rows of a query as (t, accession, relation, d_filtered, path), for the
+/// tests that do not check every column.
+fn query_rows(text: &str) -> Vec<(u64, String, String, String, String)> {
+    body(text)
+        .into_iter()
+        .map(|l| {
+            let f: Vec<&str> = l.split('\t').collect();
+            assert_eq!(f.len(), 10, "{l}");
+            (
+                f[0].parse().unwrap(),
+                f[1].to_string(),
+                f[3].to_string(),
+                f[4].to_string(),
+                f[8].to_string(),
+            )
+        })
+        .collect()
+}
+
+fn row(
+    t: u64,
+    g: &str,
+    relation: &str,
+    d: &str,
+    path: &str,
+) -> (u64, String, String, String, String) {
+    (t, acc(g), relation.into(), d.into(), path.into())
+}
+
+/// The build of m4 without M, made once: (table, records).
+fn m4_names() -> &'static (PathBuf, PathBuf) {
+    static N: std::sync::OnceLock<(PathBuf, PathBuf)> = std::sync::OnceLock::new();
+    N.get_or_init(|| {
+        let (t, r, _) = name_build("query_m4_build", &without_m(), &[]);
+        (t, r)
+    })
+}
+
+/// Rules 1 and 3 on every record of a build: a query for A at t returns every
+/// genome in A's list at t, and A for every genome that lists A; and every
+/// genome with A's founder at t.
+fn check_every_listed_pair(test: &str, table: &Path, records: &Path) {
+    let text = fs::read_to_string(records).unwrap();
+    let recs: Vec<(String, Vec<Level>)> = text
+        .lines()
+        .map(|l| {
+            (
+                json_field(l, "accession").trim_matches('"').to_string(),
+                levels(l),
+            )
+        })
+        .collect();
+    let all = "250,100,50,25,10,5,2,0";
+    let mut found: Vec<(String, Vec<(u64, String)>)> = Vec::new();
+    for (a, _) in &recs {
+        let out = name_query(
+            &format!("{test}_{a}"),
+            table,
+            &[records],
+            &["--accession", a, "--levels", all],
+        );
+        let got = query_rows(&out)
+            .into_iter()
+            .map(|(t, g, _, _, _)| (t, g))
+            .collect();
+        found.push((a.clone(), got));
+    }
+    let has = |a: &str, t: u64, b: &str| {
+        found
+            .iter()
+            .find(|(x, _)| x == a)
+            .unwrap()
+            .1
+            .contains(&(t, b.to_string()))
+    };
+    let mut pairs = 0;
+    for (a, lv) in &recs {
+        for (t, founder, within) in lv {
+            for (b, _) in within {
+                assert!(has(a, *t, b), "query {a} at t{t} misses {b}");
+                assert!(has(b, *t, a), "query {b} at t{t} misses {a}");
+                pairs += 1;
+            }
+            if founder != "null" {
+                for (b, lv_b) in &recs {
+                    let same = lv_b.iter().any(|(tb, fb, _)| tb == t && fb == founder);
+                    if same {
+                        assert!(has(a, *t, b), "query {a} at t{t} misses {b} (same cluster)");
+                    }
+                }
+            }
+        }
+    }
+    assert!(pairs > 50, "{pairs} listed pairs");
+}
+
+/// Rule 1 (and rule 3) on the hand-built m4 set and on the set with the
+/// flagged mixed genome M.
+#[test]
+fn query_finds_every_listed_pair() {
+    let (table, records) = m4_names();
+    check_every_listed_pair("query_pairs_m4", table, records);
+    let reports = mixed_dir().join("mask_reports");
+    let (table, records, _) = name_build(
+        "query_pairs_mixed_build",
+        &with_m(),
+        &["--mask-reports", s(&reports)],
+    );
+    check_every_listed_pair("query_pairs_mixed", &table, &records);
+}
+
+/// Hand results, m4 README "Outbreak query (issue 86)": I at the default
+/// levels (t5 and t2), every column.
+#[test]
+fn query_by_accession_matches_hand_results() {
+    let (table, records) = m4_names();
+    let out = name_query("query_i", table, &[records], &["--accession", "TEST_I.1"]);
+    assert!(out.starts_with("#cast_query\t1\n"), "{out}");
+    assert!(
+        out.contains("\n#note\tcandidates only; confirm by direct d (SPEC 7.7)\n"),
+        "{out}"
+    );
+    assert!(
+        out.contains("\n#query\taccession\tTEST_I.1\n#levels\t5,2\n"),
+        "{out}"
+    );
+    let want = "t\taccession\tlabel\trelation\td_filtered\td_unfiltered\tn_before_filter\t\
+                n_after_filter\tpath\tflags\n\
+                5\tTEST_I.1\tTST1-L1:3.3.3.3.8\tquery\tNA\tNA\tNA\tNA\tNA\t-\n\
+                5\tTEST_C.1\tTST1-L1:3.3.3.3.3\tsame_cluster\t1\t1\t59940\t59940\tNA\t-\n\
+                5\tTEST_D.1\tTST1-L1:3.3.3.4.4\tsame_cluster\t5\t5\t59820\t59820\tNA\t-\n\
+                5\tTEST_H.1\tTST1-L1:3.3.3.3.8\tsame_cluster\t0\t0\t59970\t59970\tNA\t-\n\
+                2\tTEST_I.1\tTST1-L1:3.3.3.3.8\tquery\tNA\tNA\tNA\tNA\tNA\t-\n\
+                2\tTEST_C.1\tTST1-L1:3.3.3.3.3\tsame_cluster\t1\t1\t59940\t59940\tNA\t-\n\
+                2\tTEST_H.1\tTST1-L1:3.3.3.3.8\tsame_cluster\t0\t0\t59970\t59970\tNA\t-\n";
+    assert!(out.ends_with(&format!("\n{want}")), "{out}");
+
+    // F at t50: G lists F (15), and the join A-F that G-F holds puts all of
+    // A's t50 cluster in F's merged group.
+    let out = name_query(
+        "query_f",
+        table,
+        &[records],
+        &["--accession", "TEST_F.1", "--levels", "50"],
+    );
+    let fg = "TEST_F.1,TEST_G.1";
+    assert_eq!(
+        query_rows(&out),
+        [
+            row(50, "F", "query", "NA", "NA"),
+            row(50, "G", "listed_within_t", "15", "NA"),
+            row(50, "A", "merged_group", "NA", fg),
+            row(50, "C", "merged_group", "NA", fg),
+            row(50, "D", "merged_group", "NA", fg),
+            row(50, "H", "merged_group", "NA", fg),
+            row(50, "I", "merged_group", "NA", fg),
+            row(50, "J", "merged_group", "NA", fg),
+        ]
+    );
+    assert!(
+        out.contains(
+            "\n50\tTEST_G.1\tTST1-L1:6.6.6.7.7\tlisted_within_t\t15\t15\t59520\t59520\tNA\t-\n"
+        ),
+        "{out}"
+    );
+
+    // J at t50: A's cluster, and F through the join that G-F holds (path
+    // from J's side).
+    let out = name_query(
+        "query_j",
+        table,
+        &[records],
+        &["--accession", "TEST_J.1", "--levels", "50"],
+    );
+    assert_eq!(
+        query_rows(&out),
+        [
+            row(50, "J", "query", "NA", "NA"),
+            row(50, "A", "same_cluster", "3", "NA"),
+            row(50, "C", "same_cluster", "33", "NA"),
+            row(50, "D", "same_cluster", "37", "NA"),
+            row(50, "G", "same_cluster", "48", "NA"),
+            row(50, "H", "same_cluster", "34", "NA"),
+            row(50, "I", "same_cluster", "34", "NA"),
+            row(50, "F", "merged_group", "NA", "TEST_G.1,TEST_F.1"),
+        ]
+    );
+    // J's full row against A: the filter removes J's block (d 23 -> 3) and
+    // 2,008 shared sites (m4 README; n 59,489 by hand, filtered n from
+    // `cast dist`), so a swap of two columns fails here.
+    assert!(
+        out.contains(
+            "\n50\tTEST_A.1\tTST1-L1:1.1.1.1.1\tsame_cluster\t3\t23\t59489\t57481\tNA\t-\n"
+        ),
+        "{out}"
+    );
+    // G at t50: A's cluster. C, D, H and I are 75 to 79 from G (more than
+    // 50; the 2t case of SPEC 7.9): same_cluster with d NA. J lists G (48).
+    let out = name_query(
+        "query_g",
+        table,
+        &[records],
+        &["--accession", "TEST_G.1", "--levels", "50"],
+    );
+    assert_eq!(
+        query_rows(&out),
+        [
+            row(50, "G", "query", "NA", "NA"),
+            row(50, "A", "same_cluster", "45", "NA"),
+            row(50, "C", "same_cluster", "NA", "NA"),
+            row(50, "D", "same_cluster", "NA", "NA"),
+            row(50, "H", "same_cluster", "NA", "NA"),
+            row(50, "I", "same_cluster", "NA", "NA"),
+            row(50, "J", "same_cluster", "48", "NA"),
+            row(50, "F", "listed_within_t", "15", "NA"),
+        ]
+    );
+    // A at t0: E is 0 SNPs from A but shares 85% of the sites (90% rule),
+    // so no list holds the pair and E is not returned; the header says so.
+    let out = name_query(
+        "query_a",
+        table,
+        &[records],
+        &["--accession", "TEST_A.1", "--levels", "0"],
+    );
+    assert_eq!(query_rows(&out), [row(0, "A", "query", "NA", "NA")]);
+    assert!(
+        out.contains("under 90% of the smaller profile's sites"),
+        "{out}"
+    );
+    // B and E are in no list and no cluster of another genome: alone.
+    let out = name_query(
+        "query_b",
+        table,
+        &[records],
+        &["--accession", "TEST_B.1", "--levels", "250,0"],
+    );
+    assert_eq!(
+        query_rows(&out),
+        [
+            row(250, "B", "query", "NA", "NA"),
+            row(0, "B", "query", "NA", "NA")
+        ]
+    );
+}
+
+/// Hand results: a label names one cluster at each level it numbers, and the
+/// founder table gives the coarser levels (t250, t100) from its finest founder.
+#[test]
+fn query_by_label_matches_hand_results() {
+    let (table, records) = m4_names();
+    // C's cluster down to t5; t2 is finer than the label.
+    let out = name_query(
+        "query_label_c",
+        table,
+        &[records],
+        &["--label", "TST1-L1:3.3.3"],
+    );
+    assert!(out.contains("\n#query\tlabel\tTST1-L1:3.3.3\n"), "{out}");
+    assert!(out.contains("\n#levels_not_answered\t2\n"), "{out}");
+    assert_eq!(
+        query_rows(&out),
+        [
+            row(5, "C", "same_cluster", "NA", "NA"),
+            row(5, "D", "same_cluster", "NA", "NA"),
+            row(5, "H", "same_cluster", "NA", "NA"),
+            row(5, "I", "same_cluster", "NA", "NA"),
+        ]
+    );
+    // G's cluster at t25 (number 6). G lists F (15): F is listed_within_t,
+    // with G (the member that lists it) in the path, before merged_group.
+    let out = name_query(
+        "query_label_g",
+        table,
+        &[records],
+        &["--label", "TST1-L1:6", "--levels", "25"],
+    );
+    assert!(out.contains("\n#levels_not_answered\t-\n"), "{out}");
+    assert_eq!(
+        query_rows(&out),
+        [
+            row(25, "G", "same_cluster", "NA", "NA"),
+            row(25, "F", "listed_within_t", "15", "TEST_G.1"),
+        ]
+    );
+    // F's t50 cluster (L4): at t100 F is in A's cluster, with all but B and E.
+    let out = name_query(
+        "query_label_f",
+        table,
+        &[records],
+        &["--label", "TST1-L4", "--levels", "100,50"],
+    );
+    let t100: Vec<_> = ["A", "C", "D", "F", "G", "H", "I", "J"]
+        .iter()
+        .map(|g| row(100, g, "same_cluster", "NA", "NA"))
+        .collect();
+    let mut want = t100;
+    want.push(row(50, "F", "same_cluster", "NA", "NA"));
+    want.push(row(50, "G", "listed_within_t", "15", "TEST_F.1"));
+    for g in ["A", "C", "D", "H", "I", "J"] {
+        want.push(row(50, g, "merged_group", "NA", "NA"));
+    }
+    let got = query_rows(&out);
+    // The path of a merged row from F's cluster to A's: the join G-F.
+    for w in want.iter_mut().filter(|r| r.2 == "merged_group") {
+        w.4 = "TEST_F.1,TEST_G.1".into();
+    }
+    assert_eq!(got, want);
+}
+
+/// Labels that name no cluster, or another species or version, are refused.
+#[test]
+fn bad_query_is_refused() {
+    let (table, records) = m4_names();
+    let d = tmp("query_bad");
+    let out = d.join("q.tsv");
+    for (args, why) in [
+        (vec!["--label", "TST1-L2:3"], "inside"),
+        (vec!["--label", "TST1-L9"], "no founder"),
+        (vec!["--label", "TST1-L1:3.3.P-LABX-1-78e7"], "provisional"),
+        (vec!["--label", "TST2-L1"], "version"),
+        (vec!["--label", "SAL1-L1"], "species"),
+        (vec!["--label", "TST1"], "names no cluster"),
+        (vec!["--accession", "TEST_Z.1"], "no record"),
+        (vec!["--accession", "TEST_A.1", "--levels", "7"], "ladder"),
+        (
+            vec!["--accession", "TEST_A.1", "--label", "TST1-L1"],
+            "cannot be used",
+        ),
+    ] {
+        let mut a = vec![
+            "name",
+            "query",
+            "--table",
+            s(table),
+            "--records",
+            s(records),
+        ];
+        a.extend(args.iter());
+        a.extend(["-o", s(&out)]);
+        let o = run(&a);
+        let err = String::from_utf8_lossy(&o.stderr);
+        assert!(!o.status.success(), "{args:?} passed");
+        assert!(err.contains(why), "{args:?}: {err}");
+        assert!(!out.exists(), "{args:?} wrote output");
+    }
+}
+
+/// Rule 4: the same table, records and query, in any order of the records
+/// files and of the lines in them, give byte-identical output.
+#[test]
+fn query_is_deterministic() {
+    let (table, records) = m4_names();
+    let d = tmp("query_order");
+    let text = fs::read_to_string(records).unwrap();
+    let lines: Vec<&str> = text.lines().collect();
+    let (one, two) = (d.join("one.jsonl"), d.join("two.jsonl"));
+    let rev = |v: &[&str]| v.iter().rev().map(|l| format!("{l}\n")).collect::<String>();
+    fs::write(&one, rev(&lines[..4])).unwrap();
+    fs::write(&two, rev(&lines[4..])).unwrap();
+    for (g, levels) in [
+        ("TEST_F.1", "250,100,50,25"),
+        ("TEST_I.1", "5,2,0"),
+        ("TEST_J.1", "50"),
+    ] {
+        let a = name_query(
+            "query_order_a",
+            table,
+            &[records],
+            &["--accession", g, "--levels", levels],
+        );
+        let b = name_query(
+            "query_order_b",
+            table,
+            &[&two, &one],
+            &["--accession", g, "--levels", levels],
+        );
+        assert_eq!(a, b, "{g}");
+    }
+}
+
+/// The mixed genome M (flagged): a candidate where it is listed, never a
+/// bridge to another cluster (spec issue 81 section 3.4). Hand results from
+/// tests/test-files/outbreak/mixed/README.md.
+#[test]
+fn query_with_mixed_genome() {
+    let reports = mixed_dir().join("mask_reports");
+    let (table, records, _) = name_build(
+        "query_mixed_build",
+        &with_m(),
+        &["--mask-reports", s(&reports)],
+    );
+    let r = [records.as_path()];
+    // M at t5: A's cluster (A, J); B listed (d 0). At t2 M has no cluster: B
+    // (M's list) and J (J lists M).
+    let out = name_query("query_mixed_m", &table, &r, &["--accession", "TEST_M.1"]);
+    assert_eq!(
+        query_rows(&out),
+        [
+            row(5, "M", "query", "NA", "NA"),
+            row(5, "A", "same_cluster", "3", "NA"),
+            row(5, "J", "same_cluster", "0", "NA"),
+            row(5, "B", "listed_within_t", "0", "NA"),
+            row(2, "M", "query", "NA", "NA"),
+            row(2, "B", "listed_within_t", "0", "NA"),
+            row(2, "J", "listed_within_t", "0", "NA"),
+        ]
+    );
+    assert!(
+        out.contains("\n5\tTEST_M.1\tTST1-L1:1.1.1\tquery\tNA\tNA\tNA\tNA\tNA\tmixed\n"),
+        "{out}"
+    );
+    // B at t5: M lists B, so M is a candidate, flagged; A's cluster is not
+    // joined through M.
+    let out = name_query(
+        "query_mixed_b",
+        &table,
+        &r,
+        &["--accession", "TEST_B.1", "--levels", "5"],
+    );
+    assert_eq!(
+        query_rows(&out),
+        [
+            row(5, "B", "query", "NA", "NA"),
+            row(5, "M", "listed_within_t", "0", "NA")
+        ]
+    );
+    assert!(
+        out.contains(
+            "\n5\tTEST_M.1\tTST1-L1:1.1.1\tlisted_within_t\t0\t0\t47252\t47252\tNA\tmixed\n"
+        ),
+        "{out}"
+    );
+    // By label (review of issue 86, record 0017: the query lists a flagged
+    // genome): B's t5 cluster gives M (M lists B); J's t2 cluster (8) gives
+    // M (J lists M; M has no t2 cluster). The path names the member.
+    let out = name_query(
+        "query_mixed_label_b",
+        &table,
+        &r,
+        &["--label", "TST1-L2:2.2.2", "--levels", "5"],
+    );
+    assert_eq!(
+        query_rows(&out),
+        [
+            row(5, "B", "same_cluster", "NA", "NA"),
+            row(5, "M", "listed_within_t", "0", "TEST_B.1")
+        ]
+    );
+    let out = name_query(
+        "query_mixed_label_j",
+        &table,
+        &r,
+        &["--label", "TST1-L1:1.1.1.8", "--levels", "2"],
+    );
+    assert_eq!(
+        query_rows(&out),
+        [
+            row(2, "J", "same_cluster", "NA", "NA"),
+            row(2, "M", "listed_within_t", "0", "TEST_J.1")
+        ]
+    );
+}
+
+/// A private isolate (assign): candidates at the levels it joined; at the
+/// level where it would found, the genomes of its finest list within t. O joins C at t2 and would found at
+/// t0 (m4 README, "Private isolates").
+#[test]
+fn query_private_isolate() {
+    let (table, records) = m4_names();
+    let d = tmp("query_private");
+    let p = d.join("PRIV_O.castp");
+    ok(&["profile", s(&m4_file("PRIV_O.fa.gz")), "-o", s(&p)]);
+    let counter = d.join("counter");
+    fs::write(&counter, "4\n").unwrap();
+    let o = d.join("o.jsonl");
+    ok(&[
+        "name",
+        "assign",
+        "--table",
+        s(table),
+        "--founders",
+        s(mixed_profiles()),
+        "--records",
+        s(records),
+        "--lab",
+        "LABX",
+        "--counter",
+        s(&counter),
+        "-o",
+        s(&o),
+        s(&p),
+    ]);
+    let out = name_query(
+        "query_private_o",
+        table,
+        &[records, &o],
+        &["--accession", "PRIV_O", "--levels", "2,0"],
+    );
+    // t0 is answered from O's t2 list: C (1), H (2) and I (2), none within
+    // 0, so t0 has the query row only.
+    assert!(out.contains("\n#levels_not_answered\t-\n"), "{out}");
+    assert!(
+        out.contains("\n2\tPRIV_O\tTST1-L1:3.3.3.3.P-LABX-4-7f79\tquery\t"),
+        "{out}"
+    );
+    assert_eq!(
+        query_rows(&out),
+        [
+            row(2, "O", "query", "NA", "NA"),
+            row(2, "C", "same_cluster", "1", "NA"),
+            row(2, "H", "same_cluster", "2", "NA"),
+            row(2, "I", "same_cluster", "2", "NA"),
+            row(0, "O", "query", "NA", "NA"),
+        ]
+        .map(|mut r| {
+            if r.1 == "TEST_O.1" {
+                r.1 = "PRIV_O".into();
+            }
+            r
+        })
+    );
+}
