@@ -5,8 +5,8 @@
 //! looks for windows of shared sites that hold too many differences for clonal
 //! descent, and removes the sites of those windows from `d` and `n`.
 
-use crate::distance::{distance, Comparison, VersionError};
-use crate::profile::Profile;
+use crate::distance::{check_comparable, Comparison, VersionError};
+use crate::profile::{Profile, SitePosition};
 use thiserror::Error;
 
 /// Default window size in shared sites (SPEC 4 step 2).
@@ -164,28 +164,215 @@ pub fn threshold(d: u64, n: u64, params: &FilterParams) -> u64 {
     (thr + 1).max(3)
 }
 
-/// One shared site: where it lies in A and in B, and whether the alleles differ.
-struct Shared {
-    a: u64,
-    b: u64,
-    differs: bool,
-}
-
 /// Contig index in the high 32 bits, offset in the low 32: sorts by contig, then offset.
 fn key(contig: u32, offset: u32) -> u64 {
     ((contig as u64) << 32) | offset as u64
+}
+
+/// The sites of one profile in the order of their positions (contig, then
+/// offset), kept with the profile once made (see [`Profile::position_order`]).
+#[derive(Debug, Clone)]
+pub(crate) struct PositionOrder {
+    /// Site indices (into `sites()`) by position.
+    by_pos: Vec<u32>,
+    /// Place of each site (by site index) in `by_pos`: the inverse of `by_pos`.
+    rank: Vec<u32>,
+    /// Indices into `by_pos` where a contig starts, ascending; starts with 0
+    /// when there is any site.
+    breaks: Vec<u32>,
+}
+
+/// The [`PositionOrder`] of a profile with these `positions`. `None` when there
+/// are more than `u32::MAX` sites, or when two sites share a position (never in
+/// a profile made by `cast profile`, but a profile file is not checked for
+/// it). Then the filter sorts each pair's shared sites, the method before this
+/// cache, so the output never depends on it.
+///
+/// Positions are spread over a dense table of (contig, offset) slots when that
+/// table is small, so the order costs one pass; else the positions are sorted.
+pub(crate) fn position_order(positions: &[SitePosition]) -> Option<PositionOrder> {
+    let n = positions.len();
+    if n >= u32::MAX as usize {
+        return None;
+    }
+    let contigs = positions
+        .iter()
+        .map(|p| p.contig as usize + 1)
+        .max()
+        .unwrap_or(0);
+    let mut span = vec![0u64; contigs.min(n + 1)];
+    let dense = contigs <= n + 1 && {
+        for p in positions {
+            let c = &mut span[p.contig as usize];
+            *c = (*c).max(p.offset as u64 + 1);
+        }
+        span.iter().sum::<u64>() <= 4 * n as u64 + (1 << 20)
+    };
+    let by_pos: Vec<u32> = if dense {
+        let mut base = Vec::with_capacity(span.len());
+        let mut total = 0u64;
+        for s in &span {
+            base.push(total);
+            total += s;
+        }
+        let mut slot = vec![u32::MAX; total as usize];
+        for (i, p) in positions.iter().enumerate() {
+            let g = (base[p.contig as usize] + p.offset as u64) as usize;
+            if slot[g] != u32::MAX {
+                return None;
+            }
+            slot[g] = i as u32;
+        }
+        slot.into_iter().filter(|&i| i != u32::MAX).collect()
+    } else {
+        let mut order: Vec<(u64, u32)> = positions
+            .iter()
+            .enumerate()
+            .map(|(i, p)| (key(p.contig, p.offset), i as u32))
+            .collect();
+        order.sort_unstable();
+        if order.windows(2).any(|w| w[0].0 == w[1].0) {
+            return None;
+        }
+        order.into_iter().map(|(_, i)| i).collect()
+    };
+    let mut breaks = Vec::new();
+    let mut rank = vec![0u32; n];
+    for (p, &i) in by_pos.iter().enumerate() {
+        rank[i as usize] = p as u32;
+        if p == 0 || positions[i as usize].contig != positions[by_pos[p - 1] as usize].contig {
+            breaks.push(p as u32);
+        }
+    }
+    Some(PositionOrder {
+        by_pos,
+        rank,
+        breaks,
+    })
+}
+
+/// SPEC 4 step 4 in one isolate's contig order, from its [`PositionOrder`].
+/// `unshared` lists the isolate's sites (site indices) that the other isolate
+/// lacks, and `differs` its shared sites with different alleles. The shared
+/// rank of a shared site is its place among the shared sites in position
+/// order: its place `p` in `by_pos` minus the unshared sites before `p`.
+/// Returns the isolate's site indices of every shared site in a window of up
+/// to `w` shared sites that starts or ends at a difference, stops at the
+/// contig end, and holds at least `thr` differences. The same windows as
+/// [`mark_ordered`], computed from the unshared sites and the differences
+/// alone, so the cost does not grow with the shared sites.
+fn hit_sites(
+    order: &PositionOrder,
+    unshared: &[u32],
+    differs: &[u32],
+    n: usize,
+    thr: u64,
+    w: u64,
+) -> Vec<u32> {
+    let place = |i: &u32| order.rank[*i as usize] as usize;
+    let mut gaps: Vec<usize> = unshared.iter().map(place).collect();
+    gaps.sort_unstable();
+    // Shared rank of the shared site at place p, or the shared sites before p.
+    let shared_before = |p: usize| p - gaps.partition_point(|&g| g < p);
+    let mut diff_rank: Vec<usize> = differs.iter().map(|i| shared_before(place(i))).collect();
+    diff_rank.sort_unstable();
+    let mut seg_start: Vec<usize> = order
+        .breaks
+        .iter()
+        .map(|&b| shared_before(b as usize))
+        .collect();
+    seg_start.push(n);
+    // Differences with rank in [x, y).
+    let count = |x: usize, y: usize| {
+        (diff_rank.partition_point(|&r| r < y) - diff_rank.partition_point(|&r| r < x)) as u64
+    };
+    let w = w as usize;
+    let mut hits: Vec<(usize, usize)> = Vec::new();
+    let mut seg = 0;
+    for &st in &diff_rank {
+        while seg_start[seg + 1] <= st {
+            seg += 1;
+        }
+        let (start, end) = (seg_start[seg], seg_start[seg + 1]);
+        let fe = st.saturating_add(w).min(end); // forward window [st, fe)
+        if count(st, fe) >= thr {
+            hits.push((st, fe));
+        }
+        let bs = (st + 1).saturating_sub(w).max(start); // backward window [bs, st]
+        if count(bs, st + 1) >= thr {
+            hits.push((bs, st + 1));
+        }
+    }
+    hits.sort_unstable();
+    // Join overlapping windows: disjoint rank ranges, ascending.
+    let mut ranges: Vec<(usize, usize)> = Vec::new();
+    for (x, y) in hits {
+        match ranges.last_mut() {
+            Some(last) if x <= last.1 => last.1 = last.1.max(y),
+            _ => ranges.push((x, y)),
+        }
+    }
+    // The sites of each range, in position order, skipping the unshared sites.
+    let mut out = Vec::new();
+    for (x, y) in ranges {
+        // The place of shared rank x: the least p with p = x + (gaps at or
+        // before p). The sequence below rises to it and stops there.
+        let mut p = x;
+        loop {
+            let q = x + gaps.partition_point(|&g| g <= p);
+            if q == p {
+                break;
+            }
+            p = q;
+        }
+        let mut g = gaps.partition_point(|&q| q < p);
+        let mut r = x;
+        while r < y {
+            if g < gaps.len() && gaps[g] == p {
+                g += 1;
+            } else {
+                out.push(order.by_pos[p]);
+                r += 1;
+            }
+            p += 1;
+        }
+    }
+    out
 }
 
 /// SPEC 4 step 4 in one isolate's contig order. `keys[i]` is the position of
 /// shared site `i` in that isolate. Sets `marked[i]` for every site of a window
 /// that holds at least `thr` differences. Windows of up to `w` sites start or end
 /// at each difference and stop at the contig end.
+#[cfg(test)]
 fn mark(keys: &[u64], differs: &[bool], thr: u64, w: u64, marked: &mut [bool]) {
-    let n = keys.len();
-    let mut order: Vec<usize> = (0..n).collect();
+    let order = sorted_order(keys);
+    mark_ordered(&order, |s| keys[s] >> 32, differs, thr, w, marked);
+}
+
+/// Shared sites in the order of their positions `keys` in one isolate.
+fn sorted_order(keys: &[u64]) -> Vec<usize> {
+    let mut order: Vec<usize> = (0..keys.len()).collect();
     // Positions are distinct within one isolate, so the order is total.
     order.sort_unstable_by_key(|&i| keys[i]);
-    let contig = |s: usize| keys[order[s]] >> 32;
+    order
+}
+
+/// SPEC 4 step 4 over shared sites given in one isolate's contig order:
+/// `order` lists the shared sites by position, and `contig(s)` is the contig of
+/// shared site `s`. Sets `marked[s]` for every site of a window that holds at
+/// least `thr` differences. Windows of up to `w` sites start or end at each
+/// difference and stop at the contig end.
+fn mark_ordered(
+    order: &[usize],
+    contig: impl Fn(usize) -> u64,
+    differs: &[bool],
+    thr: u64,
+    w: u64,
+    marked: &mut [bool],
+) {
+    let n = order.len();
+    let contig = |s: usize| contig(order[s]);
     // cs[s] = differences among the first s sites in this order.
     let mut cs = vec![0u64; n + 1];
     for s in 0..n {
@@ -229,13 +416,166 @@ fn mark(keys: &[u64], differs: &[bool], thr: u64, w: u64, marked: &mut [bool]) {
 
 /// Unfiltered and filtered `d` and `n` for two profiles (SPEC 4, variant F1).
 /// Depends on these two profiles and `params` only. Refuses the same pairs as
-/// [`distance`].
+/// [`crate::distance::distance`].
+///
+/// The windows run in each isolate's position order. That order comes from the
+/// [`PositionOrder`] each profile keeps (made once per profile), so a pair costs
+/// one merge and one pass over each profile instead of two sorts of its shared
+/// sites.
+/// [`filtered_distance_by_sorting`] is the earlier method, kept for tests: the
+/// two give identical results.
 pub fn filtered_distance(
     a: &Profile,
     b: &Profile,
     params: &FilterParams,
 ) -> Result<FilteredComparison, VersionError> {
-    let unfiltered = distance(a, b)?;
+    filtered_distance_with(a, b, params, true)
+}
+
+/// [`filtered_distance`] with the shared sites sorted by position for every
+/// pair (the method before [`PositionOrder`]). Identical output; slower.
+#[doc(hidden)]
+pub fn filtered_distance_by_sorting(
+    a: &Profile,
+    b: &Profile,
+    params: &FilterParams,
+) -> Result<FilteredComparison, VersionError> {
+    filtered_distance_with(a, b, params, false)
+}
+
+fn filtered_distance_with(
+    a: &Profile,
+    b: &Profile,
+    params: &FilterParams,
+    use_order: bool,
+) -> Result<FilteredComparison, VersionError> {
+    check_comparable(a, b)?;
+    let orders = if use_order {
+        a.position_order().zip(b.position_order())
+    } else {
+        None
+    };
+    match orders {
+        Some((oa, ob)) => Ok(filter_by_order(a, b, oa, ob, params)),
+        None => Ok(filter_by_sorting(a, b, params)),
+    }
+}
+
+/// The filter from each profile's [`PositionOrder`]: one merge that flags the
+/// shared sites and the differences in each profile, then one pass over each
+/// profile in position order. Only the sites of hit windows are listed, and
+/// they are matched between the two isolates by site identifier.
+fn filter_by_order(
+    a: &Profile,
+    b: &Profile,
+    oa: &PositionOrder,
+    ob: &PositionOrder,
+    params: &FilterParams,
+) -> FilteredComparison {
+    let (sa, sb) = (a.sites(), b.sites());
+    // Site indices, in each profile, of the sites the other lacks and of the
+    // shared sites that differ. Both lists are short in a close pair.
+    let (mut un_a, mut un_b, mut diff_a, mut diff_b) =
+        (Vec::new(), Vec::new(), Vec::new(), Vec::new());
+    let (mut i, mut j, mut n) = (0, 0, 0u64);
+    while i < sa.len() && j < sb.len() {
+        match sa[i].id.cmp(&sb[j].id) {
+            std::cmp::Ordering::Less => {
+                un_a.push(i as u32);
+                i += 1;
+            }
+            std::cmp::Ordering::Greater => {
+                un_b.push(j as u32);
+                j += 1;
+            }
+            std::cmp::Ordering::Equal => {
+                n += 1;
+                if sa[i].allele != sb[j].allele {
+                    diff_a.push(i as u32);
+                    diff_b.push(j as u32);
+                }
+                i += 1;
+                j += 1;
+            }
+        }
+    }
+    un_a.extend(i as u32..sa.len() as u32);
+    un_b.extend(j as u32..sb.len() as u32);
+    let d = diff_a.len() as u64;
+    let unfiltered = Comparison { d, n };
+    let unchanged = FilteredComparison {
+        unfiltered,
+        filtered: unfiltered,
+        masked_sites: 0,
+        masked_differences: 0,
+        params: *params,
+    };
+    // SPEC 4 step 1.
+    if d < 3 {
+        return unchanged;
+    }
+    let thr = threshold(d, n, params);
+    if thr > d {
+        // No window can hold more differences than the pair has.
+        return unchanged;
+    }
+    // Every masked site, once from each isolate's order, as (identifier,
+    // differs). `diff_a` and `diff_b` are in site order, so a binary search
+    // tells a difference.
+    let mut masked: Vec<(u64, bool)> =
+        hit_sites(oa, &un_a, &diff_a, n as usize, thr, params.window)
+            .into_iter()
+            .map(|i| (sa[i as usize].id, diff_a.binary_search(&i).is_ok()))
+            .collect();
+    masked.extend(
+        hit_sites(ob, &un_b, &diff_b, n as usize, thr, params.window)
+            .into_iter()
+            .map(|j| (sb[j as usize].id, diff_b.binary_search(&j).is_ok())),
+    );
+    masked.sort_unstable();
+    masked.dedup();
+    let masked_sites = masked.len() as u64;
+    let masked_differences = masked.iter().filter(|m| m.1).count() as u64;
+    FilteredComparison {
+        filtered: Comparison {
+            d: d - masked_differences,
+            n: n - masked_sites,
+        },
+        masked_sites,
+        masked_differences,
+        ..unchanged
+    }
+}
+
+/// The filter with the shared sites sorted by position for every pair (the
+/// method before [`PositionOrder`]).
+fn filter_by_sorting(a: &Profile, b: &Profile, params: &FilterParams) -> FilteredComparison {
+    let (sa, sb) = (a.sites(), b.sites());
+    let (pa, pb) = (a.positions(), b.positions());
+    let cap = sa.len().min(sb.len());
+    let mut keys_a: Vec<u64> = Vec::with_capacity(cap);
+    let mut keys_b: Vec<u64> = Vec::with_capacity(cap);
+    let mut differs: Vec<bool> = Vec::with_capacity(cap);
+    let (mut i, mut j, mut d) = (0, 0, 0u64);
+    while i < sa.len() && j < sb.len() {
+        match sa[i].id.cmp(&sb[j].id) {
+            std::cmp::Ordering::Less => i += 1,
+            std::cmp::Ordering::Greater => j += 1,
+            std::cmp::Ordering::Equal => {
+                let x = sa[i].allele != sb[j].allele;
+                d += x as u64;
+                differs.push(x);
+                keys_a.push(key(pa[i].contig, pa[i].offset));
+                keys_b.push(key(pb[j].contig, pb[j].offset));
+                i += 1;
+                j += 1;
+            }
+        }
+    }
+    let unfiltered = Comparison {
+        d,
+        n: differs.len() as u64,
+    };
     let unchanged = FilteredComparison {
         unfiltered,
         filtered: unfiltered,
@@ -245,48 +585,40 @@ pub fn filtered_distance(
     };
     // SPEC 4 step 1.
     if unfiltered.d < 3 {
-        return Ok(unchanged);
+        return unchanged;
     }
-    let (sa, sb) = (a.sites(), b.sites());
-    let (pa, pb) = (a.positions(), b.positions());
-    let mut shared = Vec::with_capacity(unfiltered.n as usize);
-    let (mut i, mut j) = (0, 0);
-    while i < sa.len() && j < sb.len() {
-        match sa[i].id.cmp(&sb[j].id) {
-            std::cmp::Ordering::Less => i += 1,
-            std::cmp::Ordering::Greater => j += 1,
-            std::cmp::Ordering::Equal => {
-                shared.push(Shared {
-                    a: key(pa[i].contig, pa[i].offset),
-                    b: key(pb[j].contig, pb[j].offset),
-                    differs: sa[i].allele != sb[j].allele,
-                });
-                i += 1;
-                j += 1;
-            }
-        }
-    }
-    let differs: Vec<bool> = shared.iter().map(|s| s.differs).collect();
-    // The same merge as `distance`; the two must agree.
-    debug_assert_eq!(shared.len() as u64, unfiltered.n);
-    debug_assert_eq!(differs.iter().filter(|&&x| x).count() as u64, unfiltered.d);
     let thr = threshold(unfiltered.d, unfiltered.n, params);
     if thr > unfiltered.d {
         // No window can hold more differences than the pair has.
-        return Ok(unchanged);
+        return unchanged;
     }
-    let mut marked = vec![false; shared.len()];
-    let keys_a: Vec<u64> = shared.iter().map(|s| s.a).collect();
-    mark(&keys_a, &differs, thr, params.window, &mut marked);
-    let keys_b: Vec<u64> = shared.iter().map(|s| s.b).collect();
-    mark(&keys_b, &differs, thr, params.window, &mut marked);
+    let mut marked = vec![false; differs.len()];
+    let order = sorted_order(&keys_a);
+    mark_ordered(
+        &order,
+        |s| keys_a[s] >> 32,
+        &differs,
+        thr,
+        params.window,
+        &mut marked,
+    );
+    drop(order);
+    let order = sorted_order(&keys_b);
+    mark_ordered(
+        &order,
+        |s| keys_b[s] >> 32,
+        &differs,
+        thr,
+        params.window,
+        &mut marked,
+    );
     let masked_sites = marked.iter().filter(|&&m| m).count() as u64;
     let masked_differences = marked
         .iter()
         .zip(&differs)
         .filter(|(&m, &x)| m && x)
         .count() as u64;
-    Ok(FilteredComparison {
+    FilteredComparison {
         filtered: Comparison {
             d: unfiltered.d - masked_differences,
             n: unfiltered.n - masked_sites,
@@ -294,7 +626,7 @@ pub fn filtered_distance(
         masked_sites,
         masked_differences,
         ..unchanged
-    })
+    }
 }
 
 #[cfg(test)]
@@ -319,6 +651,7 @@ mod tests {
                 .iter()
                 .map(|&(contig, offset)| SitePosition { contig, offset })
                 .collect(),
+            by_position: Default::default(),
         }
     }
 
@@ -433,6 +766,169 @@ mod tests {
         // sites 899,401 to 900,999 are masked, with the 3 clustered SNPs in them.
         assert_eq!((r.masked_sites, r.masked_differences), (1_599, 3));
         assert_eq!(r.filtered.d, 7);
+    }
+
+    /// splitmix64, for the differential test below.
+    struct Rng(u64);
+    impl Rng {
+        fn next(&mut self) -> u64 {
+            self.0 = self.0.wrapping_add(0x9e37_79b9_7f4a_7c15);
+            let mut z = self.0;
+            z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+            z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+            z ^ (z >> 31)
+        }
+        fn below(&mut self, m: u64) -> u64 {
+            self.next() % m
+        }
+    }
+
+    /// A random profile: `n` site identifiers drawn from 0..`ids`, each with a
+    /// random allele, placed at distinct random positions on `contigs` contigs.
+    /// With `sparse`, offsets are spread up to 4e9 apart, so the order is made
+    /// by sorting, not by the dense table. With `clash`, two sites share a
+    /// position, so no order can be made and the filter must sort.
+    fn random_profile(
+        rng: &mut Rng,
+        n: usize,
+        ids: u64,
+        contigs: u32,
+        sparse: bool,
+        clash: bool,
+    ) -> Profile {
+        let mut set = std::collections::BTreeSet::new();
+        while set.len() < n {
+            set.insert(rng.below(ids));
+        }
+        let sites: Vec<Site> = set
+            .into_iter()
+            .map(|id| Site {
+                id,
+                allele: b"ACGT"[rng.below(4) as usize],
+            })
+            .collect();
+        let mut used = std::collections::HashSet::new();
+        let mut positions = Vec::with_capacity(n);
+        for _ in 0..n {
+            loop {
+                let contig = rng.below(contigs as u64) as u32;
+                let offset = if sparse {
+                    rng.below(4_000_000_000) as u32
+                } else {
+                    rng.below(3 * n as u64 + 1) as u32
+                };
+                if used.insert((contig, offset)) {
+                    positions.push(SitePosition { contig, offset });
+                    break;
+                }
+            }
+        }
+        if clash && n >= 2 {
+            positions[n - 1] = positions[0];
+        }
+        Profile {
+            spec_version: crate::SPEC_VERSION.to_string(),
+            k: 31,
+            input_type: InputType::Assembly,
+            sites,
+            positions,
+            by_position: Default::default(),
+        }
+    }
+
+    /// Differential test: the filter from each profile's position order gives
+    /// exactly what the per-pair sort gives (the method before), over random
+    /// pairs with many differences, many contigs, short windows and low
+    /// thresholds, so that windows overlap, stop at contig ends and hit often.
+    #[test]
+    fn position_order_matches_sorting() {
+        let mut rng = Rng(20261214);
+        let mut masked_cases = 0;
+        let mut sorted_cases = 0;
+        for case in 0..10_000 {
+            let n = 1 + rng.below(400) as usize;
+            let ids = n as u64 + rng.below(n as u64 / 2 + 1);
+            let contigs = 1 + rng.below(6) as u32;
+            let sparse = case % 7 == 0;
+            let clash = case % 11 == 0;
+            let a = random_profile(&mut rng, n, ids, contigs, sparse, clash);
+            let m = n / 2 + rng.below(n as u64 / 2 + 1) as usize;
+            let cb = 1 + rng.below(6) as u32;
+            let mut b =
+                random_profile(&mut rng, m.min(ids as usize), ids, cb, case % 5 == 0, false);
+            // Half the pairs are close: B takes A's allele at most shared sites.
+            if case % 2 == 0 {
+                for s in b.sites.iter_mut() {
+                    if let Ok(i) = a.sites.binary_search_by_key(&s.id, |x| x.id) {
+                        if rng.below(10) != 0 {
+                            s.allele = a.sites[i].allele;
+                        }
+                    }
+                }
+                // An import: a run of A's sites, in A's position order, that differ in B.
+                let mut by_pos: Vec<usize> = (0..a.sites.len()).collect();
+                by_pos.sort_by_key(|&i| key(a.positions[i].contig, a.positions[i].offset));
+                let start = rng.below(by_pos.len() as u64) as usize;
+                let len = 3 + rng.below(20) as usize;
+                for &i in by_pos.iter().skip(start).take(len) {
+                    if let Ok(j) = b.sites.binary_search_by_key(&a.sites[i].id, |x| x.id) {
+                        b.sites[j].allele = if a.sites[i].allele == b'A' {
+                            b'C'
+                        } else {
+                            b'A'
+                        };
+                    }
+                }
+            }
+            let window = 1 + rng.below(60);
+            let alpha = [1e-3, 0.5, 0.9, 1e-6][rng.below(4) as usize];
+            let p = FilterParams::new(window, alpha).unwrap();
+            let fast = filtered_distance(&a, &b, &p).unwrap();
+            let slow = filtered_distance_by_sorting(&a, &b, &p).unwrap();
+            assert_eq!(fast, slow, "case {case}");
+            assert_eq!(
+                filtered_distance(&b, &a, &p).unwrap(),
+                fast,
+                "case {case}, B then A"
+            );
+            masked_cases += (fast.masked_sites > 0) as usize;
+            sorted_cases += a.position_order().is_none() as usize;
+        }
+        // The cases must exercise the masking and the fallback.
+        assert!(masked_cases > 2000, "{masked_cases} cases masked");
+        assert!(
+            sorted_cases > 100,
+            "{sorted_cases} cases fell back to sorting"
+        );
+    }
+
+    /// The order made from the dense table equals the order made by sorting.
+    #[test]
+    fn dense_and_sorted_orders_agree() {
+        let mut rng = Rng(7);
+        for _ in 0..200 {
+            let n = 1 + rng.below(500) as usize;
+            let c = 1 + rng.below(9) as u32;
+            let p = random_profile(&mut rng, n, 4 * n as u64, c, false, false);
+            let o = position_order(&p.positions).unwrap();
+            let mut want: Vec<u32> = (0..n as u32).collect();
+            want.sort_by_key(|&i| {
+                key(
+                    p.positions[i as usize].contig,
+                    p.positions[i as usize].offset,
+                )
+            });
+            assert_eq!(o.by_pos, want);
+            let starts: Vec<u32> = (0..n)
+                .filter(|&q| {
+                    q == 0
+                        || p.positions[want[q] as usize].contig
+                            != p.positions[want[q - 1] as usize].contig
+                })
+                .map(|q| q as u32)
+                .collect();
+            assert_eq!(o.breaks, starts);
+        }
     }
 
     #[test]

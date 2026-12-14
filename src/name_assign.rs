@@ -369,7 +369,7 @@ fn assign(
     table: FounderTable,
     public: &[PublicGenome],
     isolates: &[Isolate],
-    load: &dyn Fn(&str) -> Result<Profile, NameError>,
+    load: &crate::name::Loader<'_>,
     reads: &AtomicU64,
     provisional: Option<&Provisional>,
     o: &Options,

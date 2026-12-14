@@ -30,15 +30,7 @@ pub enum VersionError {
 
 /// `d` and `n` for two profiles. Depends on these two profiles only.
 pub fn distance(a: &Profile, b: &Profile) -> Result<Comparison, VersionError> {
-    if a.spec_version() != b.spec_version() {
-        return Err(VersionError::SpecVersion {
-            a: a.spec_version().to_string(),
-            b: b.spec_version().to_string(),
-        });
-    }
-    if a.k() != b.k() {
-        return Err(VersionError::K { a: a.k(), b: b.k() });
-    }
+    check_comparable(a, b)?;
     let (sa, sb) = (a.sites(), b.sites());
     let (mut i, mut j, mut d, mut n) = (0, 0, 0u64, 0u64);
     while i < sa.len() && j < sb.len() {
@@ -56,6 +48,20 @@ pub fn distance(a: &Profile, b: &Profile) -> Result<Comparison, VersionError> {
     Ok(Comparison { d, n })
 }
 
+/// Refuse a pair of profiles of different spec versions or different k (SPEC 1).
+pub(crate) fn check_comparable(a: &Profile, b: &Profile) -> Result<(), VersionError> {
+    if a.spec_version() != b.spec_version() {
+        return Err(VersionError::SpecVersion {
+            a: a.spec_version().to_string(),
+            b: b.spec_version().to_string(),
+        });
+    }
+    if a.k() != b.k() {
+        return Err(VersionError::K { a: a.k(), b: b.k() });
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -68,6 +74,7 @@ mod tests {
             input_type: InputType::Assembly,
             sites: Vec::new(),
             positions: Vec::new(),
+            by_position: Default::default(),
         }
     }
 

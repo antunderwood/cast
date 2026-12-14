@@ -152,9 +152,9 @@ enum NameCommand {
         /// genomes in blocks of N - 1: it reads the profiles of a block, then
         /// reads the earlier genomes in windows of the places the block leaves
         /// free, and compares each with the whole block. Memory: N profiles of
-        /// 24 bytes per site each, plus the working memory of the profile that
+        /// 32 bytes per site each, plus the working memory of the profile that
         /// is read and of each comparison that runs (one per thread; one
-        /// comparison needs more than one profile of working memory, see SPEC
+        /// comparison needs less than one profile of working memory, see SPEC
         /// 7.9), the distances of one block and all records. Threads above the
         /// pairs of one step (block times window, or the pairs inside a block)
         /// do not help; with N = 2 the run compares one pair at a time. Time:
@@ -222,10 +222,10 @@ enum NameCommand {
         /// There is no default limit: without this option the run holds all
         /// isolates at once. The run names the isolates in blocks of N - 1,
         /// and reads the public genomes in windows of the places the block
-        /// leaves free, once for each block. Memory: N profiles of 24 bytes per
+        /// leaves free, once for each block. Memory: N profiles of 32 bytes per
         /// site each, plus the working memory of the profile that is read and
         /// of each comparison that runs (one per thread; one comparison needs
-        /// more than one profile of working memory, see SPEC 7.9), the
+        /// less than one profile of working memory, see SPEC 7.9), the
         /// distances of one block and all records. Threads above the pairs of
         /// one step (isolates of the block times window) do not help. Time:
         /// each isolate is compared with every public genome, whatever N. For

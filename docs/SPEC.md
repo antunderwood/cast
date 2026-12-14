@@ -528,9 +528,9 @@ labels for 12 months.
   A sketch can shortlist the candidates later; issue 55 measures the cost.
 - Memory and time of a build (issue 71). With `--max-profiles-in-memory L`
   (2 or more), `cast name build` keeps at most `L` profiles in memory at once.
-  First, it reads each new profile once, one at a time, and checks its spec
-  version and hash, so that a bad profile stops the run before the first
-  distance. Then it names the new genomes in blocks of `b = L - 1`, in the
+  First, it reads each new profile once and checks its spec version and
+  hash, so that a bad profile stops the run before the first distance (as
+  many at a time as there are threads, never more than `L`). Then it names the new genomes in blocks of `b = L - 1`, in the
   order of 7.3. For each block, it reads the profiles of the block. Then it
   reads the earlier genomes in windows of the places that the block leaves
   free (`L` minus the genomes of the block, 1 or more), and compares each
@@ -544,18 +544,24 @@ labels for 12 months.
   - Without the option, there is no limit: the run keeps all `M` new profiles
     in memory at once, and a window of one earlier profile for each thread. A
     large run MUST give the option (Ant, 2026-12-09: no default limit).
-  - Memory: `L` profiles, at 24 bytes for each site. Add to this the working
-    memory of the profile that is read, the working memory of each comparison
-    that runs (one for each thread), the distances of one block (`b` times
-    the number of genomes) and all records. One comparison needs the working
-    memory of more than one profile, because the filter of section 4 keeps
-    more than one value for each shared site. To see the measured ratio on the
+  - Memory: `L` profiles, at 32 bytes for each site: 24 for the site and its
+    position, and 8 for the position order (the sites in position order, and
+    the place of each site in that order), which the filter of section 4
+    makes once for each profile and keeps with it.
+    Add to this the working memory of the profile that is read, the working
+    memory of each comparison that runs (one for each thread), the distances
+    of one block (`b` times the number of genomes) and all records. One
+    comparison needs less working memory than one profile: lists of the
+    sites that only one genome has and of the differences, and the sites of
+    the windows that the filter masks. To see the measured ratio on the
     hand-built set, run
     `cargo test --release --test name_memory memory_and_reads -- --nocapture`.
   - Threads: the comparisons of one step are the genomes of the block times
     the genomes of the window, or the pairs inside the block. Threads above
     that number do not help. With `L = 2` the run compares one pair at a time.
-    The reads are made one at a time, not in parallel.
+    The profiles of a block and of a window are read on the threads too; each
+    read is independent, and the results are used in order, so the threads
+    cannot change the output.
   - Time: a build compares each pair of genomes once, `G(G-1)/2` comparisons
     for `G` genomes, and each new genome with itself once. The limit does not
     change this. It changes the number of profile reads. For `M` new genomes

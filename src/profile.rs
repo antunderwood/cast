@@ -3,6 +3,7 @@
 use crate::site::{code, spelled_ids, NOT_ACGT};
 use crate::SPEC_VERSION;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::OnceLock;
 use thiserror::Error;
 
 /// Marks a copy of a site whose middle base is not A, C, G or T.
@@ -35,14 +36,31 @@ pub enum InputType {
 }
 
 /// A CAST profile: sites in ascending identifier order, with their positions.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone)]
 pub struct Profile {
     pub(crate) spec_version: String,
     pub(crate) k: u8,
     pub(crate) input_type: InputType,
     pub(crate) sites: Vec<Site>,
     pub(crate) positions: Vec<SitePosition>,
+    /// Sites in the order of their positions, made on first use by the
+    /// recombination filter. A cache of `positions` only: it never takes
+    /// part in equality, the hash or the file.
+    pub(crate) by_position: OnceLock<Option<crate::recomb::PositionOrder>>,
 }
+
+/// Two profiles are equal when their content is equal; the rank cache is not
+/// content.
+impl PartialEq for Profile {
+    fn eq(&self, o: &Self) -> bool {
+        self.spec_version == o.spec_version
+            && self.k == o.k
+            && self.input_type == o.input_type
+            && self.sites == o.sites
+            && self.positions == o.positions
+    }
+}
+impl Eq for Profile {}
 
 impl Profile {
     pub fn spec_version(&self) -> &str {
@@ -61,6 +79,14 @@ impl Profile {
     /// Positions, in the same order as `sites()`.
     pub fn positions(&self) -> &[SitePosition] {
         &self.positions
+    }
+    /// The sites in the order of their positions (contig, then offset), made
+    /// once, on first use; `None` when it cannot be made (see
+    /// [`crate::recomb::position_order`]).
+    pub(crate) fn position_order(&self) -> Option<&crate::recomb::PositionOrder> {
+        self.by_position
+            .get_or_init(|| crate::recomb::position_order(&self.positions))
+            .as_ref()
     }
     /// SHA-256 of the canonical serialisation (record 0010), lowercase hex.
     pub fn hash(&self) -> String {
@@ -314,6 +340,7 @@ pub fn profile_assembly_threads(
         input_type: InputType::Assembly,
         sites,
         positions,
+        by_position: OnceLock::new(),
     };
     Ok((profile, counts))
 }

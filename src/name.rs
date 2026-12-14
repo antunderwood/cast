@@ -17,7 +17,7 @@
 //!
 //! Since issue 71, the distances come first and the names after them. The
 //! genomes to name are taken in blocks; each block is compared with every
-//! earlier genome, read one at a time, and then named from those distances and
+//! earlier genome, read in windows, and then named from those distances and
 //! the site counts. So a run holds a fixed number of profiles
 //! ([`Resources::max_profiles`]) and reads an earlier profile again for each
 //! later block. The output does not depend on the limit.
@@ -956,8 +956,8 @@ fn passes(c: &FilteredComparison, t: u64, sites_g: usize, sites_f: usize) -> boo
 /// Returns the new table and one record for each genome of the new snapshots,
 /// in order-key order.
 ///
-/// Memory (issue 71): every new profile is first read once, one at a time,
-/// to check its spec version and hash before any distance. Then the genomes to
+/// Memory (issue 71): every new profile is first read once (as many at a
+/// time as there are threads, never more than the limit), to check its spec version and hash before any distance. Then the genomes to
 /// name are taken in order, in blocks of `res.max_profiles - 1` (all of them
 /// without a limit). The profiles of one block are read, then every genome
 /// before the block is read once, in windows of the places the block leaves
@@ -973,7 +973,7 @@ pub fn build(
     species: &str,
     previous: Option<(FounderTable, Vec<PublicGenome>)>,
     snapshots: &[Snapshot],
-    load: &dyn Fn(&str) -> Result<Profile, NameError>,
+    load: &Loader<'_>,
     res: Resources,
 ) -> Result<(FounderTable, Vec<Record>), NameError> {
     check_species(species)?;
@@ -1042,32 +1042,42 @@ pub fn build(
         .map(|(i, g)| (g.accession.clone(), i))
         .collect();
     let mut sites: Vec<usize> = Vec::with_capacity(earlier.len() + entries.len());
-    // Check every new profile (spec version and hash) before the long scan,
-    // one at a time, so a bad profile is refused before any distance. Each is
-    // read again in its block.
-    for e in &entries {
-        load_checked(
-            load,
-            &e.genome.accession,
-            &e.genome.profile_hash,
-            &spec_version,
-        )?;
+    // Check every new profile (spec version and hash) before the long scan, so
+    // a bad profile is refused before any distance. They are read on the
+    // threads, as many at a time as there are threads (never more than the
+    // limit), and the first bad one in order is reported. Each is read again
+    // in its block.
+    let at_once = res
+        .threads
+        .max(1)
+        .min(res.max_profiles.unwrap_or(usize::MAX));
+    for group in entries.chunks(at_once) {
+        par_map(group, res.threads, |e| {
+            load_checked(
+                load,
+                &e.genome.accession,
+                &e.genome.profile_hash,
+                &spec_version,
+            )
+            .map(drop)
+        })
+        .into_iter()
+        .collect::<Result<(), NameError>>()?;
     }
     let mut records = Vec::with_capacity(entries.len());
     for block in entries.chunks(res.block(entries.len())) {
         // Every genome before the block is in `earlier`, named.
         let base = earlier.len();
-        let rows = block
-            .iter()
-            .map(|e| {
-                load_checked(
-                    load,
-                    &e.genome.accession,
-                    &e.genome.profile_hash,
-                    &spec_version,
-                )
-            })
-            .collect::<Result<Vec<Profile>, NameError>>()?;
+        let rows = par_map(block, res.threads, |e| {
+            load_checked(
+                load,
+                &e.genome.accession,
+                &e.genome.profile_hash,
+                &spec_version,
+            )
+        })
+        .into_iter()
+        .collect::<Result<Vec<Profile>, NameError>>()?;
         // dist[m][i]: row m against genome i of `earlier`, for i < base + m.
         let mut dist: Vec<Vec<FilteredComparison>> = (0..rows.len())
             .map(|m| Vec::with_capacity(base + m))
@@ -1168,9 +1178,13 @@ pub fn build(
     Ok((table, records))
 }
 
+/// How a naming run reads the profile of an accession. Profiles are read on
+/// several threads at once, so the reader must be `Sync`.
+pub type Loader<'a> = dyn Fn(&str) -> Result<Profile, NameError> + Sync + 'a;
+
 /// Read the profile of `acc`, and check its spec version and its hash.
 pub(crate) fn load_checked(
-    load: &dyn Fn(&str) -> Result<Profile, NameError>,
+    load: &Loader<'_>,
     acc: &str,
     hash: &str,
     spec_version: &str,
@@ -1191,6 +1205,9 @@ pub(crate) fn load_checked(
             expected: hash.to_string(),
         });
     }
+    // Make the position order of the filter here, on the thread that read
+    // the profile, rather than in the first comparison that needs it.
+    p.position_order();
     Ok(p)
 }
 
@@ -1198,7 +1215,7 @@ pub(crate) fn load_checked(
 /// spec version that profiles must have, the filter parameters, and the
 /// number of threads.
 pub(crate) struct Compare<'a> {
-    pub(crate) load: &'a dyn Fn(&str) -> Result<Profile, NameError>,
+    pub(crate) load: &'a Loader<'a>,
     pub(crate) spec_version: &'a str,
     pub(crate) params: &'a FilterParams,
     pub(crate) threads: usize,
@@ -1222,13 +1239,16 @@ pub(crate) fn compare_columns(
 ) -> Result<(), NameError> {
     let mut first = 0;
     for chunk in columns.chunks(window.max(1)) {
-        let mut cols = Vec::with_capacity(chunk.len());
-        for (j, c) in chunk.iter().enumerate() {
-            let col = load_checked(cx.load, &c.accession, &c.profile_hash, cx.spec_version)?;
+        // The window is read on the threads; the first error in order stops the run.
+        let cols = par_map(chunk, cx.threads, |c| {
+            load_checked(cx.load, &c.accession, &c.profile_hash, cx.spec_version)
+        })
+        .into_iter()
+        .collect::<Result<Vec<Profile>, NameError>>()?;
+        for (j, col) in cols.iter().enumerate() {
             if first + j == sites.len() {
                 sites.push(col.sites().len());
             }
-            cols.push(col);
         }
         // Column-major, so each row receives its columns in order.
         let pairs: Vec<(usize, usize)> = (0..cols.len())
