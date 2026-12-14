@@ -29,7 +29,14 @@
 //! - the merged view (issue 64) equals the connected components of a plain
 //!   second implementation, does not depend on the order of the records, and
 //!   puts every pair within `t` that passes the 90% rule in one group;
-//! - the chaining report counts every founder and every genome once per level.
+//! - the chaining report counts every founder and every genome once per level;
+//! - spec issue 81 rule 8 (issue 85): a genome flagged `mixed` founds nothing;
+//!   the founder table, every other label and the merged view are those of
+//!   the build without it; its record has founders at the levels before the
+//!   one where it founds without the flag, none below, and its lists at all
+//!   8 levels; every list entry of it carries the flag;
+//! - spec issue 81 rule 9 (issue 85): flagging a genome that founds nothing
+//!   and bridges nothing changes no label, no row and no group.
 //!
 //! Limits: 24 genomes of 60 kb with at most a few hundred differences. The test
 //! checks the rules on small clusters; it says nothing about run time on a real
@@ -47,8 +54,9 @@
 
 use cast::name::PublicGenome;
 use cast::name::{
-    build, founder_table_text, read_founder_table, read_snapshot, record_json, write_founder_table,
-    FounderTable, NameError, Record, Resources, Snapshot, SnapshotGenome, LADDER,
+    build, build_flagged, founder_table_text, read_founder_table, read_snapshot, record_json,
+    write_founder_table, FounderTable, NameError, Record, Resources, Snapshot, SnapshotGenome,
+    LADDER,
 };
 use cast::name_merged::{merge, read_record_links};
 use cast::name_records::read_public_records;
@@ -57,7 +65,7 @@ use cast::{
     DEFAULT_K, SPEC_VERSION,
 };
 use proptest::prelude::*;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Mutex, OnceLock};
@@ -951,6 +959,169 @@ proptest! {
                 prop_assert_eq!(&joined, &lines, "records of two runs, split at {}", k);
                 prop_assert_eq!(reads, expected_reads(m - p, p, max_profiles), "reads, {:?}", res);
             }
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Issue 85: the mixture flag (spec issue 81 rules 8 and 9).
+
+/// A build with the genomes of `mixed` flagged; the table text and the records.
+fn run_flagged(snapshots: &[Snapshot], mixed: &BTreeSet<String>) -> (FounderTable, Vec<Record>) {
+    let res = Resources {
+        threads: 1,
+        max_profiles: None,
+    };
+    build_flagged(SPECIES, None, snapshots, mixed, &load, res).unwrap()
+}
+
+/// The merged view (t, founder, group) of records, through their text.
+fn view_of(table: &FounderTable, records: &[Record]) -> Vec<(u64, String, String)> {
+    let p = temp_path("records.jsonl");
+    let text: String = records.iter().map(|r| record_json(r) + "\n").collect();
+    std::fs::write(&p, text).unwrap();
+    let links = read_record_links(&p).unwrap();
+    std::fs::remove_file(&p).unwrap();
+    merge(table.clone(), &links)
+        .unwrap()
+        .view
+        .into_iter()
+        .map(|r| (r.t, r.founder, r.group))
+        .collect()
+}
+
+fn labels_of(records: &[Record]) -> Vec<(String, String)> {
+    records
+        .iter()
+        .map(|r| (r.accession.clone(), r.label.clone()))
+        .collect()
+}
+
+/// The scenario without the genome at `pick` (an index into `s.genomes`).
+fn without(s: &Scenario, pick: usize) -> Scenario {
+    let mut out = s.clone();
+    out.genomes.remove(pick);
+    out
+}
+
+/// The genome bridges nothing: every link with it at one end, in its own list
+/// or in another's, is inside one cluster. (Called on a build without flags,
+/// so every record has a founder at every level.)
+fn bridges_nothing(acc: &str, records: &[Record]) -> bool {
+    let founder_of = |a: &str, i: usize| {
+        records
+            .iter()
+            .find(|r| r.accession == a)
+            .map(|r| r.levels[i].founder.clone())
+            .unwrap()
+    };
+    records.iter().all(|r| {
+        r.levels.iter().enumerate().all(|(i, l)| {
+            l.within_t.iter().all(|w| {
+                (r.accession != acc && w.accession != acc)
+                    || founder_of(&w.accession, i) == l.founder
+            })
+        })
+    })
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig {
+        cases: 12,
+        failure_persistence: None,
+        max_shrink_iters: 64,
+        ..ProptestConfig::default()
+    })]
+
+    /// Rule 8: a flagged genome founds nothing, and every other label, the
+    /// founder table and the merged view are those of the build without it.
+    #[test]
+    fn rule8_flagged_genome_never_founds_or_bridges(
+        s in scenario(4, 16),
+        pick in any::<prop::sample::Index>(),
+    ) {
+        let k = pick.index(s.genomes.len());
+        let acc = population()[s.genomes[k].0].accession.clone();
+        let mixed: BTreeSet<String> = [acc.clone()].into();
+        let snaps = snapshots_of(&s, None);
+        let (table, records) = run_flagged(&snaps, &mixed);
+        let (table0, records0, text0, _) = run(None, &snapshots_of(&without(&s, k), None), 1);
+        let (_, plain, _, _) = run(None, &snaps, 1);
+        prop_assert_eq!(founder_table_text(&table), text0);
+        prop_assert!(table.rows.iter().all(|r| r.accession != acc));
+        let mut others = labels_of(&records);
+        others.retain(|(a, _)| *a != acc);
+        prop_assert_eq!(others, labels_of(&records0));
+        // Its record: the flag; the founders of the build without the flag up
+        // to the level where it founds there, none (empty) from that level on;
+        // and the lists of that build at all 8 levels (Ant, 2026-12-14).
+        let r = records.iter().find(|r| r.accession == acc).unwrap();
+        let p = plain.iter().find(|r| r.accession == acc).unwrap();
+        prop_assert!(r.mixed);
+        prop_assert!(record_json(r).contains("\"flags\":[\"mixed\"],"));
+        let joined = p
+            .levels
+            .iter()
+            .position(|l| l.founder == acc)
+            .unwrap_or(LADDER.len());
+        prop_assert_eq!(r.levels.len(), LADDER.len());
+        for (i, (a, b)) in r.levels.iter().zip(&p.levels).enumerate() {
+            if i < joined {
+                prop_assert_eq!(&a.founder, &b.founder);
+            } else {
+                prop_assert_eq!(a.founder.as_str(), "");
+            }
+            prop_assert_eq!(&a.within_t, &b.within_t);
+        }
+        // Every entry of the flagged genome in a list carries the flag.
+        for x in &records {
+            for l in &x.levels {
+                for w in &l.within_t {
+                    prop_assert_eq!(w.mixed, w.accession == acc);
+                }
+            }
+        }
+        if joined == LADDER.len() {
+            prop_assert_eq!(&r.label, &p.label);
+        } else {
+            prop_assert!(p.label.starts_with(&r.label), "{} {}", r.label, p.label);
+        }
+        // No join through it: the view of the build without it.
+        prop_assert_eq!(view_of(&table, &records), view_of(&table0, &records0));
+    }
+
+    /// Rule 9: flagging a genome that founds nothing and bridges nothing gives
+    /// byte-identical labels for every genome, the same founder table and the
+    /// same merged view.
+    #[test]
+    fn rule9_flag_changes_no_other_label(s in scenario(6, 16), seed in any::<u64>()) {
+        let snaps = snapshots_of(&s, None);
+        let (table, records, text, _) = run(None, &snaps, 1);
+        let founders: BTreeSet<&str> = table.rows.iter().map(|r| r.accession.as_str()).collect();
+        let mut quiet: Vec<&str> = records
+            .iter()
+            .map(|r| r.accession.as_str())
+            .filter(|a| !founders.contains(a) && bridges_nothing(a, &records))
+            .collect();
+        prop_assume!(!quiet.is_empty());
+        Rng(seed).shuffle(&mut quiet);
+        let mixed: BTreeSet<String> = [quiet[0].to_string()].into();
+        let (table1, records1) = run_flagged(&snaps, &mixed);
+        prop_assert_eq!(founder_table_text(&table1), text);
+        prop_assert_eq!(labels_of(&records1), labels_of(&records));
+        prop_assert_eq!(view_of(&table1, &records1), view_of(&table, &records));
+        // Only the flag differs in the records.
+        for (a, b) in records1.iter().zip(&records) {
+            let mut a = a.clone();
+            prop_assert_eq!(a.mixed, a.accession == quiet[0]);
+            a.mixed = false;
+            for l in &mut a.levels {
+                for w in &mut l.within_t {
+                    prop_assert_eq!(w.mixed, w.accession == quiet[0]);
+                    w.mixed = false;
+                }
+            }
+            prop_assert_eq!(&a, b);
         }
     }
 }

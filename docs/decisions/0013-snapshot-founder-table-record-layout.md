@@ -116,6 +116,24 @@ at each level, or all candidates where the genome founds), by filtered `d`, then
 by order key. `mask` holds a fixed statement: `cast` does not check the mask
 (SPEC 7.2).
 
+**Mixture flag** (record 0017; issue 85; Ant, 2026-12-14). These keys are
+written only when a genome is flagged `mixed`, so a record of a genome that is
+not flagged has the same bytes as before issue 85:
+
+- `flags` follows `read_platform` in a record of `cast name build` only when
+  the genome has a flag: `"flags":["mixed"]`. The words are in the order
+  `ont-only`, `mixed`.
+- A flagged public record has all 8 levels. At each level below the last level
+  that it joined, the genome has no cluster: `founder`, `founder_profile_hash`,
+  `d`, `n`, `d_filtered`, `n_filtered` and `d_per_mb_shared` are `null`. Its
+  `within_t` list is kept at these levels, with the same rule as at any level.
+  Its label stops at the last level that it joined (SPEC 7.4). It is in no row
+  of the founder table.
+- In a `within_t` list, the entry of a flagged genome ends with
+  `"mixed":true`, after `d_per_mb_shared`. The entry of a genome that is not
+  flagged has no `mixed` key. The `founder` of an entry is `null` at a level
+  where the listed genome has no cluster.
+
 `within_t` (issue 64; Ant, 2026-12-09) lists, at each level, every genome
 that comes before this genome in the order key, founder or not, that passes the
 rule of SPEC 7.3 step 3 at `t`: filtered `d <= t`, and `n` before the filter at
@@ -199,6 +217,21 @@ of cluster a and of cluster b in those links. `bridge` is `bridge` if one side
 has exactly one genome, else `-` (Ant, 2026-12-09). One genome can hold two or
 more links, so `links` alone does not show a bridge.
 
+A link with a flagged genome at either end joins nothing (record 0017). The
+merged view knows that a link is flagged if the entry in the list says
+`"mixed":true`, or the record that holds the list is flagged, or the record of
+the listed genome is flagged. Thus a node that does not hold the record of the
+flagged genome still does not join through it. A flagged genome is still
+counted in the group of its own cluster. Where a pair of clusters is held
+only by flagged links, the join is not made, and the joins report gives a row
+with `bridge` = `mixed-not-joined` and `group` and `group_number` = `NA`. Where
+one link joins the pair, the row is the usual row, and its counts include
+only the links that join. The magic stays `#cast_merged_joins	1`: the
+format is not released, a file without flagged genomes has the same bytes as
+before, and a reader sees the new value in the `bridge` column, so it can
+tell. A flagged genome at a level where its founder is `null` makes no link
+from its own list.
+
 `cast name merged` prints the number of clusters and groups summed over the
 levels, and `listed_without_record`: the number of genomes in a `within_t`
 list that have no record of their own in the records given. If it is above 0,
@@ -209,7 +242,9 @@ file and the line of the record: a record of another spec version or species;
 a public record without exactly the 8 levels of the ladder, in order; a
 private record whose levels are not the levels before `provisional_at` (all 8
 if it is `null`); a record without `within_t` or with an entry without
-`founder`; two records with one accession; a genome named with two profile
+`founder`; a `null` founder of a level in a record that is not flagged
+`mixed`, or a level with a founder after a level with a `null` founder; an
+entry `mixed` key with a value other than `true`; two records with one accession; a genome named with two profile
 hashes, in two records or against the table (founder or not); a cluster that
 is not a founder of that level in the table; and a genome that the records put
 in two clusters at one level.
@@ -227,10 +262,12 @@ in the same order, with these differences:
 - `first_public_date` is `null`. `read_platform` is the value of
   `--read-platform`, or `null` without it.
 - `flags` follows `read_platform`: a list of words, `["ont-only"]` with
-  `--ont-only` and `[]` without it. SPEC 7.2 requires the flag `ont-only` on the
-  record of a private isolate with ONT reads only. Records made by `cast name
-  build` do not carry `flags` (no ONT-only genome is eligible), so their bytes do
-  not change.
+  `--ont-only`, `["mixed"]` for an isolate flagged by its mask report,
+  `["ont-only","mixed"]` with both, and `[]` with neither. SPEC 7.2 requires the
+  flag `ont-only` on the record of a private isolate with ONT reads only.
+  Records made by `cast name build` carry `flags` only when the genome is
+  flagged `mixed` (no ONT-only genome is eligible), so the bytes of the other
+  records do not change.
 - `mask` holds a fixed statement that the mask is the lab's to apply and is not
   checked by `cast`.
 - `levels` holds only the levels at which the isolate joined a founder, coarse
@@ -238,6 +275,9 @@ in the same order, with these differences:
   has no founder, so it has no entry. Thus it has no `within_t` there either: a
   genome within `t` at the level where the isolate would found is not
   recorded, and the merged view cannot use the isolate as a bridge there.
+  A flagged private isolate follows the same rule: it keeps its provisional
+  part (Ant, 2026-12-14), so it has no levels after `provisional_at`, and no
+  lists there.
 - `snapshot_id` and `anchors_snapshot_id` are the last snapshot of the founder
   table named against.
 
