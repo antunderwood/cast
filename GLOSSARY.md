@@ -54,3 +54,8 @@ Project glossary. Agents and humans use these words with exactly these meanings.
 | Candidate | Not excluded; needs direct comparison | Match |
 | Confirmed | d(A,B) at most t from a direct comparison of the two genomes | Ruled in |
 | Sentinel | One isolate of a new clone deposited early so that it becomes a public founder | Index case |
+| Mixed position | An assembly position with at least 20 reads of base quality 20 or more and a minor base at 20% to 80% (record 0017) | Heterozygous site |
+| Mixed flag | The record flag `mixed`: mixed positions per Mb above the species limit; the genome does not found or bridge (record 0017) | Contamination (not tested) |
+| Outbreak query | `cast name query`: every candidate genome at a level, by same cluster, listing within t, or merged group; never rules out | Search, match |
+| Band h_t | The extra SNPs a founder link may take after a spec major change before the isolate is named again (record 0014) | Margin (exclusion) |
+| Release gate | The check that refuses a spec major version when more than 1% of eligible genomes change label down to t5 (record 0014) | CI check |
