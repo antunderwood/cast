@@ -409,6 +409,55 @@ enum NameCommand {
         #[arg(short, long)]
         output: PathBuf,
     },
+    /// Carry every label from spec major version v1 to v2 (record 0014).
+    ///
+    /// Reads the v1 founder table and every v1 record (the only input across
+    /// the versions), the v2 profile <accession>.castp of every genome the
+    /// records name, and a band file (magic line #cast_band<TAB>1; columns t,
+    /// h_t, pairs, percentile; one row per level, coarse to fine). A profile
+    /// of any version other than v2 is refused, so no v1 profile is compared
+    /// with a v2 profile. Genomes are taken in the v1 order. At each level a
+    /// v1 founder founds again (never demoted); another genome keeps its v1
+    /// founder while that founder is in its v2 parent cluster and within
+    /// t + h_t SNPs under v2 (filtered d); otherwise it looks again with
+    /// strict t (and the 90% rule on n), and founds if none passes. Founders
+    /// keep their numbers; a new founder gets the next free number at its
+    /// level. A genome flagged mixed founds nowhere; the flag is carried from
+    /// its v1 record (no v2 mask report is read). Writes the
+    /// v2 founder table (layout 2, with number columns, when the numbers do
+    /// not follow the row order), the v2 records, and the map of every genome
+    /// whose numbers changed (the spec major in the label always changes and
+    /// is not counted). A released build knows no earlier spec version yet,
+    /// so it refuses every migration.
+    Migrate {
+        /// Founder table of v1 (record 0013).
+        #[arg(long)]
+        old_table: PathBuf,
+        /// Every records file (JSON lines) of the runs that made the v1 table.
+        #[arg(long, required = true, num_args = 1..)]
+        old_records: Vec<PathBuf>,
+        /// Folder of v2 profiles, <accession>.castp, one per genome of the records.
+        #[arg(long)]
+        profiles: PathBuf,
+        /// Band file: h_t in SNPs at each level (record 0014 step 6).
+        #[arg(long)]
+        band: PathBuf,
+        /// Output: v2 founder table.
+        #[arg(long)]
+        out_table: PathBuf,
+        /// Output: v2 records (JSON lines), in the v1 order.
+        #[arg(long)]
+        out_records: PathBuf,
+        /// Output: old-to-new label map (TSV, magic line #cast_label_map<TAB>1).
+        #[arg(long)]
+        map: PathBuf,
+        /// Threads for the distances. The output is the same for every count.
+        #[arg(long, default_value_t = 1, value_parser = clap::value_parser!(u16).range(1..))]
+        threads: u16,
+        /// Most profiles held in memory at once (as for `cast name build`).
+        #[arg(long, value_name = "N", value_parser = clap::value_parser!(u64).range(2..))]
+        max_profiles_in_memory: Option<u64>,
+    },
     /// Check spoken labels such as "SAL1 t5 140022-4" (SPEC 7.5).
     ///
     /// A spoken label names one level of a label: species code and spec major
@@ -823,6 +872,36 @@ fn run() -> Result<()> {
                     s.number()
                 )?;
             }
+        }
+        Command::Name(NameCommand::Migrate {
+            old_table,
+            old_records,
+            profiles,
+            band,
+            out_table,
+            out_records,
+            map,
+            threads,
+            max_profiles_in_memory,
+        }) => {
+            let m = cast::name_migrate::run(&cast::name_migrate::Options {
+                old_table: &old_table,
+                old_records: &old_records,
+                profiles: &profiles,
+                band: &band,
+                out_table: &out_table,
+                out_records: &out_records,
+                map: &map,
+                res: cast::name::Resources {
+                    threads: threads as usize,
+                    max_profiles: max_profiles_in_memory.map(profiles_limit).transpose()?,
+                },
+            })?;
+            writeln!(out, "from\t{}", m.from_version)?;
+            writeln!(out, "to\t{}", m.table.spec_version)?;
+            writeln!(out, "genomes\t{}", m.records.len())?;
+            writeln!(out, "founders\t{}", m.table.rows.len())?;
+            writeln!(out, "labels_changed\t{}", m.map.len())?;
         }
         Command::Name(NameCommand::Query {
             table,

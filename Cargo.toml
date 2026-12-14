@@ -27,12 +27,16 @@ thiserror = "2.0"
 # dev-dependency below, so `cargo test` and `cargo clippy --all-targets`
 # have it and `cargo build` and `cargo install` do not.
 test-limits = []
+# Test-only second spec major version for `cast name migrate` (issue 87), so
+# that no released binary reads two spec versions. Switched on only through
+# the dev-dependency below, like test-limits.
+test-versions = []
 
 [dev-dependencies]
 proptest = "1.12"
 # This crate with the test-only features, for the tests (spec issue 81
 # section 4: test-only values are built only under a test feature).
-cast = { path = ".", features = ["test-limits"] }
+cast = { path = ".", features = ["test-limits", "test-versions"] }
 
 [[bench]]
 name = "profile"

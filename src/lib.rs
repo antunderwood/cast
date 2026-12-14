@@ -15,6 +15,7 @@ pub mod mask;
 pub mod name;
 pub mod name_assign;
 pub mod name_merged;
+pub mod name_migrate;
 pub mod name_query;
 pub mod name_records;
 pub mod profile;
@@ -44,6 +45,16 @@ pub use sketch::{
 /// The pinned profile hashes in tests/determinism.rs and tests/feedback_m1.rs
 /// then fail; record the new values there (the version is part of the hash).
 pub const SPEC_VERSION: &str = "cast:1-dev.1";
+
+/// A test-only spec version of a second major version, for the tests of `cast
+/// name migrate` (issue 87): profiles made with
+/// [`profile::profile_assembly_test_version`] carry it. Only builds with the
+/// feature `test-versions` have it, and only the tests switch that on, so no
+/// released binary reads two spec versions.
+/// The tests tie v1 to [`SPEC_VERSION`]: a bump of N, or a real major
+/// version 2, means the migration test files and expected labels change too.
+#[cfg(feature = "test-versions")]
+pub const TEST_V2_SPEC_VERSION: &str = "cast:2-test.1";
 
 /// Default k-mer length: 15-base flanks either side of the site (docs/SPEC.md 2.1).
 pub const DEFAULT_K: usize = 31;

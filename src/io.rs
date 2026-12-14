@@ -198,6 +198,13 @@ const SUPPORTED_SPEC_VERSIONS: &[&str] = &[crate::SPEC_VERSION];
 /// Read a profile file and check its structure (record 0010). A profile whose
 /// spec version this build does not support is refused (issue 27).
 pub fn read_profile(path: &Path) -> Result<Profile, CastIoError> {
+    read_profile_of(path, SUPPORTED_SPEC_VERSIONS)
+}
+
+/// [`read_profile`], but only a profile of one of the spec versions
+/// `versions` is read: `cast name migrate` reads only profiles of the version
+/// it migrates to (issue 87), which in test builds is a test-only version.
+pub(crate) fn read_profile_of(path: &Path, versions: &[&str]) -> Result<Profile, CastIoError> {
     let bytes = std::fs::read(path).map_err(io_err(path))?;
     let bad = |reason: &str| CastIoError::BadProfile {
         path: path.to_path_buf(),
@@ -214,11 +221,11 @@ pub fn read_profile(path: &Path) -> Result<Profile, CastIoError> {
         return Err(bad("spec version is not ASCII"));
     }
     let spec_version = String::from_utf8(version.to_vec()).expect("ASCII is UTF-8");
-    if !SUPPORTED_SPEC_VERSIONS.contains(&spec_version.as_str()) {
+    if !versions.contains(&spec_version.as_str()) {
         return Err(CastIoError::UnsupportedSpecVersion {
             path: path.to_path_buf(),
             found: spec_version,
-            supported: SUPPORTED_SPEC_VERSIONS.join(", "),
+            supported: versions.join(", "),
         });
     }
     let k = r.u8().ok_or_else(short)?;
