@@ -290,7 +290,8 @@ these hold:
 - it has linked public short reads (a hybrid with short reads is eligible);
 - it passes the structural gates: default, depth at least 20x, contig N50 at least
   10 kb, at most 500 contigs, genome size in the species range;
-- its profile is computed after the **per-base mask**.
+- its profile is computed after the **per-base mask**;
+- it is not flagged `mixed`.
 
 The per-base mask maps the genome's own short reads to its own assembly and sets to N
 every base with depth under 10, or where fewer than 90% of the reads that cover the
@@ -306,6 +307,15 @@ isolate with ONT reads only uses a provisional ONT mask: its own long reads mapp
 its own assembly, with the same limits (depth 10, 90% of reads carry the assembly base). Its
 record MUST carry the flag `ont-only`, because ONT consensus errors that pass the mask
 enter `d`. Validation study 3 reviews this rule.
+
+The mask step also counts **mixed positions** (record 0017): positions with at
+least 20 reads of base quality 20 or more, where 20% to 80% of those reads do not
+carry the assembly base. A genome is flagged `mixed` if its mixed positions per Mb
+of tested positions are above the **mixture limit** of its species. The flag is
+made from the counts of the mask report and the limit; the limit is fixed for each
+species by the spec version. In this version no species has a limit, so no genome
+is flagged. A flagged genome is not eligible to found (7.3), but it is still named
+and has a record (7.4). The flag goes in its record, also for a private isolate.
 
 ### 7.3 Leader rule
 
@@ -329,6 +339,14 @@ Filtered `d` (section 4) assigns founders. Unfiltered `d` is reported as well.
 A private isolate follows steps 2 and 3 with the current snapshot (7.6). It never
 founds a cluster. Where it would, it gets a provisional name (7.5).
 
+A genome flagged `mixed` (7.2) follows steps 2 and 3, but step 4 does not apply to
+it: it never founds a cluster. At the first level where it would found, its label is
+cut: the label stops at the last level that it joined, with no provisional part, and
+it has no cluster at that level or at any finer level. It is not in the founder
+table, so it is never a founder for a later genome. A flagged private isolate keeps
+its provisional part (7.5), as any private isolate does, because its label is not
+published.
+
 Within one spec version, a founder never changes and a label never merges or splits.
 A founder that INSDC suppresses stays a founder, with a flag. Only a new spec major
 version can retire it.
@@ -347,13 +365,22 @@ Each published isolate has a machine-readable **record**. It MUST carry:
   step 3 at `t`, in that order (issue 64; Ant, 2026-12-09). The founder joined
   is one of them. The list changes no label. For a private isolate, they are
   the public genomes of the published records, and the list is only at the
-  levels it joined;
+  levels it joined. For a public genome flagged `mixed` (7.3), the list is at
+  all 8 levels, also at the levels below its cut, where its founder is null.
+  The entry of a flagged genome in a list carries the flag `mixed`;
 - an **anchor block**, dated: the accession, `d` and `n` for the 3 nearest
   founders compared while naming the genome (the candidates of step 3 up to and
   including the chosen one at each level, or all candidates at a level where the
   genome founds), by filtered `d`, then by the order of step 1;
 - the read platform and a statement that the mask was applied;
+- the flags of the genome (`ont-only`, `mixed`), if any;
 - the profile hash.
+
+A link to or from a genome flagged `mixed` joins no clusters in the merged view
+(7.9). The merged view knows the flag from the entry in the list, so a lab that
+does not hold the record of the flagged genome still does not join through it. A
+pair of clusters held only by such links is not joined; the joins report gives it
+the value `mixed-not-joined` in the `bridge` column.
 
 ### 7.5 Label
 
@@ -517,7 +544,9 @@ labels for 12 months.
   not give the SNP span of a group. A group can grow and merge as records are
   added, so a group name is not a stable label.
 - A private isolate has no list at the level where it would found, so it is
-  no bridge there. The list of a private record holds public genomes only.
+  no bridge there. A genome flagged `mixed` (7.2) is never a bridge: a mixed
+  culture can match two lineages, because the mask removes the positions where
+  they differ. The list of a private record holds public genomes only.
   Thus the merged view never links two private isolates to each other.
 - Each new genome is compared with every earlier genome to fill its lists
   (7.4). For `N` genomes, a build makes `N(N-1)/2` comparisons between

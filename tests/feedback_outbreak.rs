@@ -1,0 +1,1411 @@
+//! Outbreak tools milestone feedback test (spec issue 81). Issue 83: `cast mask`
+//! end to end on the hand-written pileup of tests/test-files/outbreak/.
+//!
+//! The expected masked positions and mixture counts are copied from the hand
+//! count in tests/test-files/outbreak/README.md. The masked FASTA is also checked
+//! against the recorded output of analysis/nanopore/scripts/mask.py (agreement
+//! rule) on the same pileup, in tests/expected/outbreak/mask_py_agreement.fa.
+//!
+//! Run: cargo test --release --test feedback_outbreak
+
+use std::fs;
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output};
+
+const ROOT: &str = env!("CARGO_MANIFEST_DIR");
+
+/// Hand count: (contig, 1-based positions masked for low depth, for disagreement).
+const LOW_DEPTH: [(&str, u32); 3] = [("ctg1", 2), ("ctg1", 3), ("ctg2", 3)];
+const DISAGREE: [(&str, u32); 14] = [
+    ("ctg1", 6),
+    ("ctg1", 7),
+    ("ctg1", 8),
+    ("ctg1", 9),
+    ("ctg1", 10),
+    ("ctg1", 11),
+    ("ctg1", 12),
+    ("ctg1", 13),
+    ("ctg1", 14),
+    ("ctg1", 15),
+    ("ctg1", 16),
+    ("ctg1", 19),
+    ("ctg1", 20),
+    ("ctg2", 2),
+];
+const ASSEMBLY: [(&str, &str); 2] = [
+    ("ctg1", "ACGTTGCAACGGTACCATGNAGCTAGGTCA"),
+    ("ctg2", "ACGTAC"),
+];
+
+fn files() -> PathBuf {
+    Path::new(ROOT).join("tests/test-files/outbreak")
+}
+
+fn tmp(name: &str) -> PathBuf {
+    let d = Path::new(env!("CARGO_TARGET_TMPDIR"))
+        .join("feedback_outbreak")
+        .join(name);
+    let _ = fs::remove_dir_all(&d);
+    fs::create_dir_all(&d).unwrap();
+    d
+}
+
+fn run(args: &[&str]) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_cast"))
+        .args(args)
+        .output()
+        .expect("run cast")
+}
+
+/// Run `cast mask` on the test files; return (masked FASTA, report text, stdout).
+fn mask(dir: &Path, assembly: &Path, pileup: &Path, extra: &[&str]) -> (String, String, String) {
+    let out = dir.join("masked.fa");
+    let rep = dir.join("mask.tsv");
+    let mut args = vec![
+        "mask",
+        "--assembly",
+        assembly.to_str().unwrap(),
+        "--pileup",
+        pileup.to_str().unwrap(),
+        "-o",
+        out.to_str().unwrap(),
+        "--report",
+        rep.to_str().unwrap(),
+    ];
+    args.extend_from_slice(extra);
+    let o = run(&args);
+    assert!(
+        o.status.success(),
+        "cast mask failed: {}",
+        String::from_utf8_lossy(&o.stderr)
+    );
+    (
+        fs::read_to_string(out).unwrap(),
+        fs::read_to_string(rep).unwrap(),
+        String::from_utf8(o.stdout).unwrap(),
+    )
+}
+
+fn default_mask(dir: &Path, extra: &[&str]) -> (String, String, String) {
+    mask(
+        dir,
+        &files().join("asm.fa"),
+        &files().join("asm.pileup"),
+        extra,
+    )
+}
+
+fn parse_fasta(text: &str) -> Vec<(String, String)> {
+    let mut out: Vec<(String, String)> = Vec::new();
+    for line in text.lines() {
+        if let Some(h) = line.strip_prefix('>') {
+            out.push((h.to_string(), String::new()));
+        } else {
+            out.last_mut().unwrap().1.push_str(line);
+        }
+    }
+    out
+}
+
+/// The report as field -> value (magic line, then one header row and one value row).
+fn report_fields(report: &str) -> Vec<(String, String)> {
+    let lines: Vec<&str> = report.lines().collect();
+    assert_eq!(
+        lines.len(),
+        3,
+        "report: magic line, header, one row:\n{report}"
+    );
+    assert_eq!(lines[0], "#cast_mask_report\t1");
+    let h: Vec<&str> = lines[1].split('\t').collect();
+    let v: Vec<&str> = lines[2].split('\t').collect();
+    assert_eq!(h.len(), v.len(), "header and row differ in columns");
+    h.iter()
+        .zip(v.iter())
+        .map(|(a, b)| (a.to_string(), b.to_string()))
+        .collect()
+}
+
+fn field<'a>(fields: &'a [(String, String)], name: &str) -> &'a str {
+    &fields
+        .iter()
+        .find(|(k, _)| k == name)
+        .unwrap_or_else(|| panic!("no column {name}"))
+        .1
+}
+
+/// Rule 5: unmasked + masked = bases; masked by reason adds up; contigs keep name
+/// and length. The masked positions are those of the hand count.
+#[test]
+fn mask_conserves_bases() {
+    let dir = tmp("conserve");
+    let (fasta, report, _) = default_mask(&dir, &[]);
+    let contigs = parse_fasta(&fasta);
+    assert_eq!(contigs.len(), ASSEMBLY.len());
+    for ((name, seq), (want_name, want_seq)) in contigs.iter().zip(ASSEMBLY.iter()) {
+        assert_eq!(name, want_name);
+        assert_eq!(seq.len(), want_seq.len(), "{name} changed length");
+        for (i, (got, orig)) in seq.bytes().zip(want_seq.bytes()).enumerate() {
+            let pos = (i + 1) as u32;
+            let masked = LOW_DEPTH.contains(&(name.as_str(), pos))
+                || DISAGREE.contains(&(name.as_str(), pos));
+            if masked {
+                assert_eq!(got, b'N', "{name} {pos} must be masked");
+            } else {
+                assert_eq!(got, orig, "{name} {pos} must keep its base");
+            }
+        }
+    }
+    let f = report_fields(&report);
+    assert_eq!(field(&f, "bases"), "36");
+    assert_eq!(field(&f, "masked_bases"), "17");
+    assert_eq!(field(&f, "unmasked_bases"), "19");
+    assert_eq!(field(&f, "masked_low_depth"), "3");
+    assert_eq!(field(&f, "masked_disagree"), "14");
+    assert_eq!(field(&f, "positions_not_in_pileup"), "0");
+}
+
+/// Rule 6 on the hand-written pileup: the same masked FASTA as mask.py.
+#[test]
+fn mask_equals_reference_script() {
+    let dir = tmp("script");
+    let (fasta, _, _) = default_mask(&dir, &[]);
+    let want =
+        fs::read_to_string(Path::new(ROOT).join("tests/expected/outbreak/mask_py_agreement.fa"))
+            .unwrap();
+    assert_eq!(fasta, want);
+}
+
+/// Rule 7: the mixed-position count of the hand count (and of mixcheck.sh's awk rule).
+#[test]
+fn mixture_count_is_exact() {
+    let dir = tmp("mixture");
+    let (_, report, stdout) = default_mask(&dir, &[]);
+    let f = report_fields(&report);
+    assert_eq!(field(&f, "positions_tested"), "18");
+    assert_eq!(field(&f, "mixed_positions"), "5");
+    assert_eq!(field(&f, "mixed_per_mb"), "277777.778");
+    // Mixture depths of the 18 tested positions: 10 x 20, 25, 3 x 30, 4 x 100.
+    assert_eq!(field(&f, "median_tested_depth"), "20");
+    assert_eq!(field(&f, "tested_non_acgt_assembly"), "0");
+    // No limit given: the count is reported and no genome is flagged (record 0017).
+    assert_eq!(field(&f, "mixture_limit"), "NA");
+    assert_eq!(field(&f, "flag"), "");
+    assert!(stdout.contains("mixed_positions\t5\n"), "{stdout}");
+}
+
+/// A genome above the limit carries the flag; at or under it, none.
+#[test]
+fn mixture_limit_sets_the_flag() {
+    for (limit, flag) in [
+        ("200000", "mixed"),
+        ("277777.5", "mixed"),
+        ("300000", ""),
+        ("277777.8", ""),
+    ] {
+        let dir = tmp(&format!("limit_{limit}"));
+        let (_, report, _) = default_mask(&dir, &["--mixture-limit", limit]);
+        let f = report_fields(&report);
+        assert_eq!(field(&f, "mixture_limit"), limit, "limit {limit}");
+        assert_eq!(field(&f, "flag"), flag, "limit {limit}");
+    }
+    for bad in ["-1", "nan", "inf"] {
+        let dir = tmp(&format!("limit_bad_{bad}"));
+        let o = run(&[
+            "mask",
+            "--assembly",
+            files().join("asm.fa").to_str().unwrap(),
+            "--pileup",
+            files().join("asm.pileup").to_str().unwrap(),
+            "-o",
+            dir.join("m.fa").to_str().unwrap(),
+            "--report",
+            dir.join("r.tsv").to_str().unwrap(),
+            &format!("--mixture-limit={bad}"),
+        ]);
+        assert!(!o.status.success(), "limit {bad} must be refused");
+        let err = String::from_utf8_lossy(&o.stderr);
+        assert!(err.contains("mixture limit"), "limit {bad}: {err}");
+    }
+    // -0 is 0 in the report.
+    let dir = tmp("limit_zero");
+    let (_, report, _) = default_mask(&dir, &["--mixture-limit=-0"]);
+    assert_eq!(field(&report_fields(&report), "mixture_limit"), "0");
+}
+
+/// The report carries the spec version and the tool versions it is told.
+#[test]
+fn report_records_versions() {
+    let dir = tmp("versions");
+    let (_, report, _) = default_mask(&dir, &[]);
+    let f = report_fields(&report);
+    assert_eq!(field(&f, "spec_version"), cast::SPEC_VERSION);
+    assert_eq!(field(&f, "bwa_version"), "NA");
+    assert_eq!(field(&f, "samtools_version"), "NA");
+    let dir = tmp("versions_given");
+    let (_, report, _) = default_mask(
+        &dir,
+        &[
+            "--bwa-version",
+            "0.7.19-r1273",
+            "--samtools-version",
+            "1.21",
+        ],
+    );
+    let f = report_fields(&report);
+    assert_eq!(field(&f, "bwa_version"), "0.7.19-r1273");
+    assert_eq!(field(&f, "samtools_version"), "1.21");
+}
+
+/// Gzip inputs give byte-identical outputs to plain inputs.
+#[test]
+fn gzip_inputs_give_the_same_output() {
+    let dir = tmp("gzip");
+    let gz = |src: &Path, dst: &Path| {
+        let mut e = flate2::write::GzEncoder::new(
+            fs::File::create(dst).unwrap(),
+            flate2::Compression::default(),
+        );
+        e.write_all(&fs::read(src).unwrap()).unwrap();
+        e.finish().unwrap();
+    };
+    let asm = dir.join("asm.fa.gz");
+    let pil = dir.join("asm.pileup.gz");
+    gz(&files().join("asm.fa"), &asm);
+    gz(&files().join("asm.pileup"), &pil);
+    let plain = default_mask(&tmp("gzip_plain"), &[]);
+    let zipped = mask(&dir, &asm, &pil, &[]);
+    assert_eq!(plain.0, zipped.0);
+    assert_eq!(plain.1, zipped.1);
+}
+
+/// A pileup made against another assembly is refused, not masked silently.
+#[test]
+fn pileup_of_another_assembly_is_refused() {
+    let dir = tmp("other");
+    let other = dir.join("other.fa");
+    fs::write(
+        &other,
+        ">ctg1\nTCGTTGCAACGGTACCATGNAGCTAGGTCA\n>ctg2\nACGTAC\n",
+    )
+    .unwrap();
+    let o = run(&[
+        "mask",
+        "--assembly",
+        other.to_str().unwrap(),
+        "--pileup",
+        files().join("asm.pileup").to_str().unwrap(),
+        "-o",
+        dir.join("m.fa").to_str().unwrap(),
+        "--report",
+        dir.join("r.tsv").to_str().unwrap(),
+    ]);
+    assert!(!o.status.success());
+    let err = String::from_utf8_lossy(&o.stderr);
+    assert!(err.contains("ctg1") && err.contains("line 1"), "{err}");
+}
+
+/// Two runs give byte-identical outputs (CLAUDE.md, determinism).
+#[test]
+fn mask_is_deterministic() {
+    let a = default_mask(&tmp("det_a"), &["--mixture-limit", "1000"]);
+    let b = default_mask(&tmp("det_b"), &["--mixture-limit", "1000"]);
+    assert_eq!(a, b);
+}
+
+/// A contig with no reads is missing from `samtools mpileup -a` text: it is
+/// masked whole (no read support), counted, and the run warns.
+#[test]
+fn contig_missing_from_the_pileup_is_masked() {
+    let dir = tmp("missing_contig");
+    let pileup = dir.join("ctg1_only.pileup");
+    let text = fs::read_to_string(files().join("asm.pileup")).unwrap();
+    let kept: String = text
+        .lines()
+        .filter(|l| l.starts_with("ctg1\t"))
+        .map(|l| format!("{l}\n"))
+        .collect();
+    fs::write(&pileup, kept).unwrap();
+    let out = dir.join("masked.fa");
+    let rep = dir.join("mask.tsv");
+    let o = run(&[
+        "mask",
+        "--assembly",
+        files().join("asm.fa").to_str().unwrap(),
+        "--pileup",
+        pileup.to_str().unwrap(),
+        "-o",
+        out.to_str().unwrap(),
+        "--report",
+        rep.to_str().unwrap(),
+    ]);
+    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+    assert!(String::from_utf8_lossy(&o.stderr).contains("6 of 36 positions are not in the pileup"));
+    let contigs = parse_fasta(&fs::read_to_string(out).unwrap());
+    assert_eq!(contigs[1], ("ctg2".to_string(), "NNNNNN".to_string()));
+    let f = report_fields(&fs::read_to_string(rep).unwrap());
+    assert_eq!(field(&f, "positions_not_in_pileup"), "6");
+    // ctg2 had 1 low-depth position (ctg2 3) and 1 disagree (ctg2 2): now all 6 low depth.
+    assert_eq!(field(&f, "masked_low_depth"), "8");
+    assert_eq!(field(&f, "masked_disagree"), "13");
+}
+
+/// An output that is also an input is refused before anything is written.
+#[test]
+fn output_over_an_input_is_refused() {
+    let dir = tmp("same_path");
+    let asm = dir.join("asm.fa");
+    fs::copy(files().join("asm.fa"), &asm).unwrap();
+    let o = run(&[
+        "mask",
+        "--assembly",
+        asm.to_str().unwrap(),
+        "--pileup",
+        files().join("asm.pileup").to_str().unwrap(),
+        "-o",
+        asm.to_str().unwrap(),
+        "--report",
+        dir.join("r.tsv").to_str().unwrap(),
+    ]);
+    assert!(!o.status.success());
+    assert_eq!(
+        fs::read(&asm).unwrap(),
+        fs::read(files().join("asm.fa")).unwrap()
+    );
+}
+
+// ---------------------------------------------------------------------------
+// Issue 85: the mixture flag in records, founder eligibility and the merged
+// view (spec issue 81 rules 8 and 9). Input: the 10 hand-built genomes of
+// tests/test-files/m4 and the hand-built mixed genome M of
+// tests/test-files/outbreak/mixed. Every expected label, list and join below is
+// copied from the hand work in tests/test-files/outbreak/mixed/README.md. The
+// labels of every genome but M are also checked against a build without M
+// (metamorphic check: a flagged genome never founds, so it can change no
+// other label).
+
+const M4_GENOMES: [&str; 10] = ["A", "B", "C", "D", "E", "F", "G", "H", "I", "J"];
+
+/// Labels of the build of m4/S1.tsv and m4/S2.tsv (m4/README.md); with M
+/// flagged, every one of them is the same.
+const M4_LABELS: [(&str, &str); 10] = [
+    ("A", "TST1-L1:1.1.1.1.1"),
+    ("B", "TST1-L2:2.2.2.2.2"),
+    ("C", "TST1-L1:3.3.3.3.3"),
+    ("D", "TST1-L1:3.3.3.4.4"),
+    ("E", "TST1-L3:4.4.4.5.5"),
+    ("F", "TST1-L4:5.5.5.6.6"),
+    ("G", "TST1-L1:6.6.6.7.7"),
+    ("H", "TST1-L1:3.3.3.3.8"),
+    ("I", "TST1-L1:3.3.3.3.8"),
+    ("J", "TST1-L1:1.1.1.8.9"),
+];
+
+/// M flagged: joins A at t250 to t5 and would found at t2, so its label stops at t5.
+const M_LABEL: &str = "TST1-L1:1.1.1";
+
+/// Control, the same build without the flag: M founds at t2 and t0 (number 3),
+/// and J joins M there.
+const UNFLAGGED_LABELS: [(&str, &str); 6] = [
+    ("M", "TST1-L1:1.1.1.3.3"),
+    ("J", "TST1-L1:1.1.1.3.3"),
+    ("C", "TST1-L1:3.3.3.4.4"),
+    ("D", "TST1-L1:3.3.3.5.5"),
+    ("H", "TST1-L1:3.3.3.4.9"),
+    ("I", "TST1-L1:3.3.3.4.9"),
+];
+
+/// The joins that M alone would hold: A (1) and B (2), one link M-B, at t250 to t5.
+const NOT_JOINED: &str = "TEST_A.1\t1\tTEST_B.1\t2\t1\t1\t1\tmixed-not-joined\tNA\tNA";
+
+fn mixed_dir() -> PathBuf {
+    files().join("mixed")
+}
+
+fn m4_file(name: &str) -> PathBuf {
+    Path::new(ROOT).join("tests/test-files/m4").join(name)
+}
+
+fn acc(g: &str) -> String {
+    format!("TEST_{g}.1")
+}
+
+fn ok(args: &[&str]) -> String {
+    let o = run(args);
+    assert!(
+        o.status.success(),
+        "cast {args:?} failed: {}",
+        String::from_utf8_lossy(&o.stderr)
+    );
+    String::from_utf8(o.stdout).unwrap()
+}
+
+fn s(p: &Path) -> &str {
+    p.to_str().unwrap()
+}
+
+/// Profiles of the 10 m4 genomes and of M, `<accession>.castp`, made once.
+fn mixed_profiles() -> &'static Path {
+    static DIR: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+    DIR.get_or_init(|| {
+        let d = tmp("mixed_profiles");
+        for g in M4_GENOMES {
+            let fa = m4_file(&format!("TEST_{g}.fa.gz"));
+            ok(&[
+                "profile",
+                s(&fa),
+                "-o",
+                s(&d.join(format!("{}.castp", acc(g)))),
+            ]);
+        }
+        let fa = mixed_dir().join("TEST_M.fa.gz");
+        ok(&["profile", s(&fa), "-o", s(&d.join("TEST_M.1.castp"))]);
+        d
+    })
+}
+
+/// `cast name build` over the snapshots; returns (table, records, stdout).
+fn name_build(test: &str, snapshots: &[PathBuf], extra: &[&str]) -> (PathBuf, PathBuf, String) {
+    let d = tmp(test);
+    let (table, records) = (d.join("table.tsv"), d.join("records.jsonl"));
+    let mut args = vec!["name", "build", "--species", "TST", "--snapshots"];
+    args.extend(snapshots.iter().map(|p| s(p)));
+    args.extend(["--profiles", s(mixed_profiles()), "-o", s(&table)]);
+    args.extend(["--records", s(&records)]);
+    args.extend(extra);
+    let out = ok(&args);
+    (table, records, out)
+}
+
+fn with_m() -> Vec<PathBuf> {
+    vec![mixed_dir().join("S1.tsv"), m4_file("S2.tsv")]
+}
+
+fn without_m() -> Vec<PathBuf> {
+    vec![m4_file("S1.tsv"), m4_file("S2.tsv")]
+}
+
+/// `cast name merged` with both reports; returns (view, groups, joins).
+fn name_merged(test: &str, table: &Path, records: &[&Path]) -> (String, String, String) {
+    let d = tmp(test);
+    let (v, g, j) = (
+        d.join("view.tsv"),
+        d.join("groups.tsv"),
+        d.join("joins.tsv"),
+    );
+    let mut args = vec!["name", "merged", "--table", s(table), "--records"];
+    args.extend(records.iter().map(|p| s(p)));
+    args.extend(["-o", s(&v), "--groups", s(&g), "--joins", s(&j)]);
+    ok(&args);
+    let r = |p: &Path| fs::read_to_string(p).unwrap();
+    (r(&v), r(&g), r(&j))
+}
+
+/// The value text of `"key":` in one JSON record line, up to the next `,"`.
+fn json_field<'a>(line: &'a str, key: &str) -> &'a str {
+    let pat = format!("\"{key}\":");
+    let rest = line
+        .split_once(&pat)
+        .unwrap_or_else(|| panic!("no {key}"))
+        .1;
+    match rest.find(",\"") {
+        Some(i) => &rest[..i],
+        None => rest,
+    }
+}
+
+/// (accession, label) of each record line.
+fn labels(records: &Path) -> Vec<(String, String)> {
+    fs::read_to_string(records)
+        .unwrap()
+        .lines()
+        .map(|l| {
+            (
+                json_field(l, "accession").trim_matches('"').to_string(),
+                json_field(l, "label").trim_matches('"').to_string(),
+            )
+        })
+        .collect()
+}
+
+fn record_of(records: &Path, accession: &str) -> String {
+    let want = format!("\"{accession}\"");
+    fs::read_to_string(records)
+        .unwrap()
+        .lines()
+        .find(|l| json_field(l, "accession") == want)
+        .unwrap_or_else(|| panic!("no record of {accession}"))
+        .to_string()
+}
+
+/// The levels of a record as (t, founder, [(listed accession, founder)]).
+type Level = (u64, String, Vec<(String, String)>);
+
+fn levels(record: &str) -> Vec<Level> {
+    let v = cast_json(record);
+    v["levels"]
+        .as_array()
+        .iter()
+        .map(|l| {
+            let within = l["within_t"]
+                .as_array()
+                .iter()
+                .map(|w| (w["accession"].as_str(), w["founder"].as_str()))
+                .collect();
+            (
+                l["t"].as_str().parse().unwrap(),
+                l["founder"].as_str(),
+                within,
+            )
+        })
+        .collect()
+}
+
+/// Rows after the column line of a TSV with `#` header lines.
+fn body(text: &str) -> Vec<&str> {
+    text.lines()
+        .skip_while(|l| l.starts_with('#'))
+        .skip(1)
+        .collect()
+}
+
+/// Rule 8 (spec issue 81): a hand-built 50:50 mix of two lineages 400 SNPs
+/// apart gets a label cut at the last level it joins, founds nothing, and the
+/// merged view does not join the two lineages through it. Every other label,
+/// and the founder table, are byte-identical to the build without it.
+#[test]
+fn mixed_genome_never_bridges() {
+    let reports = mixed_dir().join("mask_reports");
+    let (table, records, out) =
+        name_build("mixed_flagged", &with_m(), &["--mask-reports", s(&reports)]);
+    assert!(out.contains("mask_reports\t11\nmixed\t1\n"), "{out}");
+    let (table0, records0, _) = name_build("mixed_without_m", &without_m(), &[]);
+
+    // The founder table: M founds nothing, so it is the table without M.
+    assert_eq!(
+        fs::read_to_string(&table).unwrap(),
+        fs::read_to_string(&table0).unwrap()
+    );
+    // Labels: M cut at t5; every other genome as by hand and as without M.
+    let got = labels(&records);
+    let mut want: Vec<(String, String)> = M4_LABELS
+        .iter()
+        .map(|(g, l)| (acc(g), l.to_string()))
+        .collect();
+    assert_eq!(labels(&records0), want, "build without M");
+    want.insert(2, (acc("M"), M_LABEL.to_string()));
+    assert_eq!(got, want);
+
+    // M's record: the flag; founder A at t250 to t5 and null at t2 and t0
+    // (below its cut), with its lists at all 8 levels (Ant, 2026-12-14).
+    let m = record_of(&records, "TEST_M.1");
+    assert_eq!(json_field(&m, "flags"), "[\"mixed\"]");
+    assert!(m.contains("\"read_platform\":\"illumina\",\"flags\":[\"mixed\"],\"mask\""));
+    assert!(!m.contains("\"private\""));
+    let lv = levels(&m);
+    let a_b = vec![(acc("A"), acc("A")), (acc("B"), acc("B"))];
+    let mut want_m: Vec<Level> = [250, 100, 50, 25, 10, 5]
+        .iter()
+        .map(|&t| (t, acc("A"), a_b.clone()))
+        .collect();
+    for t in [2, 0] {
+        want_m.push((t, "null".into(), vec![(acc("B"), acc("B"))]));
+    }
+    assert_eq!(lv, want_m);
+    assert!(
+        m.contains(
+            "{\"t\":2,\"founder\":null,\"founder_profile_hash\":null,\"d\":null,\
+                    \"n\":null,\"d_filtered\":null,\"n_filtered\":null,\"d_per_mb_shared\":null,\
+                    \"within_t\":[{\"accession\":\"TEST_B.1\""
+        ),
+        "{m}"
+    );
+    let anchors = json_field(&m, "anchors");
+    assert!(
+        anchors.starts_with("[{\"accession\":\"TEST_A.1\""),
+        "{anchors}"
+    );
+    assert_eq!(anchors.matches("\"accession\"").count(), 1, "{anchors}");
+    // No other record carries flags (no report, or an empty flag: A).
+    for (g, _) in M4_LABELS {
+        assert!(!record_of(&records, &acc(g)).contains("\"flags\""), "{g}");
+    }
+    // Every entry of M in a later list says "mixed":true; no other entry does.
+    let text = fs::read_to_string(&records).unwrap();
+    assert_eq!(
+        text.matches("\"mixed\":true").count(),
+        text.matches("{\"accession\":\"TEST_M.1\"").count()
+    );
+    assert!(text.matches("\"mixed\":true").count() > 0);
+    // J lists M at every level; at t2 and t0 M has no cluster: founder null.
+    let j = levels(&record_of(&records, "TEST_J.1"));
+    for (t, _, within) in &j {
+        let want_f = if *t >= 5 { acc("A") } else { "null".into() };
+        assert!(
+            within.contains(&(acc("M"), want_f.clone())),
+            "J at t{t}: {within:?}"
+        );
+    }
+
+    // The merged view: m4's, byte for byte. The joins: m4's two, plus A-B not
+    // joined at t250 to t5.
+    let (view, groups, joins) = name_merged("mixed_merged", &table, &[&records]);
+    let (view0, groups0, joins0) = name_merged("mixed_merged_without_m", &table0, &[&records0]);
+    assert_eq!(view, view0);
+    let mut want_joins: Vec<String> = Vec::new();
+    for t in [250, 100, 50, 25, 10, 5] {
+        want_joins.push(format!("{t}\t{NOT_JOINED}"));
+        for j0 in body(&joins0) {
+            if j0.starts_with(&format!("{t}\t")) {
+                want_joins.push(j0.to_string());
+            }
+        }
+    }
+    assert_eq!(body(&joins0).len(), 2, "m4 has two joins");
+    assert_eq!(body(&joins), want_joins);
+    // Groups: M is one more genome of A's group at t250 to t5.
+    let genomes = |text: &str, t: &str| -> String {
+        body(text)
+            .into_iter()
+            .find(|l| l.starts_with(&format!("{t}\tTEST_A.1\t1\t")))
+            .unwrap()
+            .to_string()
+    };
+    for (t, n0, n) in [
+        ("250", "1\t8\t0", "1\t9\t0"),
+        ("50", "2\t8\t1", "2\t9\t1"),
+        ("5", "1\t2\t0", "1\t3\t0"),
+        ("2", "1\t1\t0", "1\t1\t0"),
+    ] {
+        assert!(genomes(&groups0, t).ends_with(n0), "{t}");
+        assert!(
+            genomes(&groups, t).ends_with(n),
+            "{t}: {}",
+            genomes(&groups, t)
+        );
+    }
+}
+
+/// The distances of M that the README derives from its construction.
+#[test]
+fn mixed_genome_distances_match_construction() {
+    let p = |g: &str| mixed_profiles().join(format!("{}.castp", acc(g)));
+    let prof = cast::read_profile(&p("M")).unwrap();
+    assert_eq!(prof.sites().len(), 47_252, "59,970 - 397 x 31 - 411");
+    // (genome, filtered d, n), or n None where the README does not fix it.
+    for (g, d, n) in [
+        ("A", 3, Some(47_162)),
+        ("B", 0, Some(47_252)),
+        ("J", 0, Some(47_252)),
+        ("C", 33, None),
+        ("D", 37, None),
+        ("F", 63, Some(45_362)),
+        ("G", 48, None),
+        ("H", 34, None),
+        ("I", 34, None),
+    ] {
+        let out = ok(&["dist", s(&p("M")), s(&p(g))]);
+        let row: Vec<&str> = out.lines().nth(1).unwrap().split('\t').collect();
+        assert_eq!(row[6], d.to_string(), "M-{g} filtered d");
+        if let Some(n) = n {
+            assert_eq!(row[4], n.to_string(), "M-{g} n");
+        }
+        // The 90% rule against the smaller profile, M's.
+        let n_before: u64 = row[4].parse().unwrap();
+        assert!(10 * n_before >= 9 * 47_252, "M-{g} passes the 90% rule");
+    }
+    let out = ok(&["dist", s(&p("M")), s(&p("E"))]);
+    let n: u64 = out
+        .lines()
+        .nth(1)
+        .unwrap()
+        .split('\t')
+        .nth(4)
+        .unwrap()
+        .parse()
+        .unwrap();
+    assert!(10 * n < 9 * 47_252, "M-E fails the 90% rule: n {n}");
+}
+
+/// Control: without the mask reports, M founds at t2 and t0, J joins M, the
+/// numbers of later founders move, and M joins lineages A and B in the merged
+/// view. So the flag is what rule 8 rests on.
+#[test]
+fn unflagged_mixed_genome_founds_and_bridges() {
+    let (table, records, out) = name_build("mixed_unflagged", &with_m(), &[]);
+    assert!(!out.contains("mixed\t"), "{out}");
+    let got = labels(&records);
+    for (g, l) in UNFLAGGED_LABELS {
+        assert!(got.contains(&(acc(g), l.to_string())), "{g}: {got:?}");
+    }
+    assert!(!record_of(&records, "TEST_M.1").contains("\"flags\""));
+    let (_, _, joins) = name_merged("mixed_unflagged_merged", &table, &[&records]);
+    for t in [250, 100, 50, 25, 10, 5] {
+        let want = format!("{t}\tTEST_A.1\t1\tTEST_B.1\t2\t1\t1\t1\tbridge\tTEST_A.1\t1");
+        assert!(body(&joins).contains(&want.as_str()), "{t}:\n{joins}");
+    }
+}
+
+/// `cast name assign --mask-reports`: the private isolate PRIV_MIX (M's
+/// genome) carries the flag, keeps the label it has without the flag (it joins
+/// J's clusters at t2 and t0, so it would found nowhere), and the merged view
+/// of the m4 records plus its record does not join B with A or J through it.
+#[test]
+fn mixed_private_isolate_never_bridges() {
+    let (table, records, _) = name_build("mixed_m4_table", &without_m(), &[]);
+    let d = tmp("mixed_assign");
+    let prof = d.join("PRIV_MIX.castp");
+    fs::copy(mixed_profiles().join("TEST_M.1.castp"), &prof).unwrap();
+    let reports = mixed_dir().join("mask_reports");
+    let assign = |name: &str, extra: &[&str]| -> PathBuf {
+        let counter = d.join(format!("{name}.counter"));
+        fs::write(&counter, "1\n").unwrap();
+        let out = d.join(format!("{name}.jsonl"));
+        let mut args = vec!["name", "assign", "--table", s(&table)];
+        args.extend(["--founders", s(mixed_profiles()), "--records", s(&records)]);
+        args.extend(["--lab", "LABX", "--counter", s(&counter), "-o", s(&out)]);
+        args.extend(extra);
+        args.push(s(&prof));
+        ok(&args);
+        out
+    };
+    let flagged = assign("flagged", &["--mask-reports", s(&reports)]);
+    let plain = assign("plain", &[]);
+    let want_label = "TST1-L1:1.1.1.8.9";
+    for (out, flags) in [(&flagged, "[\"mixed\"]"), (&plain, "[]")] {
+        let r = fs::read_to_string(out).unwrap();
+        assert_eq!(json_field(&r, "label"), format!("\"{want_label}\""));
+        assert_eq!(json_field(&r, "flags"), flags);
+        assert_eq!(json_field(&r, "provisional_at"), "null");
+    }
+    // ONT-only and mixed: both words, in that order.
+    let both = assign("both", &["--mask-reports", s(&reports), "--ont-only"]);
+    let r = fs::read_to_string(&both).unwrap();
+    assert!(
+        r.contains(",\"flags\":[\"ont-only\",\"mixed\"],\"mask\""),
+        "{r}"
+    );
+
+    let (view0, _, joins0) = name_merged("mixed_assign_m4", &table, &[&records]);
+    let (view, _, joins) = name_merged("mixed_assign_flagged", &table, &[&records, &flagged]);
+    assert_eq!(view, view0);
+    let rows = body(&joins);
+    for t in [250, 100, 50, 25, 10, 5] {
+        assert!(
+            rows.contains(&format!("{t}\t{NOT_JOINED}").as_str()),
+            "{t}:\n{joins}"
+        );
+    }
+    // At t2 and t0 PRIV_MIX is in J's cluster (number 8 at t2, 9 at t0).
+    for (t, j) in [(2, 8), (0, 9)] {
+        let want = format!("{t}\tTEST_B.1\t2\tTEST_J.1\t{j}\t1\t1\t1\tmixed-not-joined\tNA\tNA");
+        assert!(rows.contains(&want.as_str()), "{t}:\n{joins}");
+    }
+    assert_eq!(rows.len(), body(&joins0).len() + 8);
+    let (_, _, joins) = name_merged("mixed_assign_plain", &table, &[&records, &plain]);
+    let want = "50\tTEST_A.1\t1\tTEST_B.1\t2\t1\t1\t1\tbridge\tTEST_A.1\t1";
+    assert!(body(&joins).contains(&want), "{joins}");
+}
+
+/// Mask reports that cannot be read are refused before any distance: another
+/// spec version, a flag word other than `mixed`, a file that is not a mask
+/// report. A missing folder is refused; a genome with no report has no flag.
+#[test]
+fn bad_mask_reports_are_refused() {
+    let good = fs::read_to_string(mixed_dir().join("mask_reports/TEST_M.1.mask.tsv")).unwrap();
+    for (name, text, why) in [
+        (
+            "version",
+            good.replace("\ncast:1-dev.1\t", "\ncast:1-dev.999\t"),
+            "spec version",
+        ),
+        (
+            "count",
+            good.replace("\t417\t6950.000\t", "\tx\t6950.000\t"),
+            "mixed_positions must be a whole number",
+        ),
+        (
+            "magic",
+            good.replace("#cast_mask_report\t1", "#cast_mask\t1"),
+            "#cast_mask_report",
+        ),
+        (
+            "short",
+            good.lines().take(2).map(|l| format!("{l}\n")).collect(),
+            "line",
+        ),
+    ] {
+        let d = full_reports(&format!("bad_report_{name}"));
+        fs::write(d.join("TEST_M.1.mask.tsv"), text).unwrap();
+        let mut args = vec!["name", "build", "--species", "TST", "--snapshots"];
+        let snaps = with_m();
+        args.extend(snaps.iter().map(|p| s(p)));
+        let (t, r) = (d.join("t.tsv"), d.join("r.jsonl"));
+        args.extend([
+            "--profiles",
+            s(mixed_profiles()),
+            "-o",
+            s(&t),
+            "--records",
+            s(&r),
+        ]);
+        args.extend(["--mask-reports", s(&d)]);
+        let o = run(&args);
+        assert!(!o.status.success(), "{name} must be refused");
+        let err = String::from_utf8_lossy(&o.stderr);
+        assert!(
+            err.contains("TEST_M.1.mask.tsv") && err.contains(why),
+            "{name}: {err}"
+        );
+        assert!(!t.exists() && !r.exists(), "{name}: nothing written");
+    }
+    let d = tmp("bad_report_folder");
+    let missing = d.join("no_such_folder");
+    let mut args = vec!["name", "build", "--species", "TST", "--snapshots"];
+    let snaps = with_m();
+    args.extend(snaps.iter().map(|p| s(p)));
+    let (t, r) = (d.join("t.tsv"), d.join("r.jsonl"));
+    args.extend([
+        "--profiles",
+        s(mixed_profiles()),
+        "-o",
+        s(&t),
+        "--records",
+        s(&r),
+    ]);
+    args.extend(["--mask-reports", s(&missing)]);
+    assert!(!run(&args).status.success(), "a missing folder is refused");
+    // A genome without a report is refused, and every missing one is named.
+    let d = full_reports("bad_report_missing");
+    for g in ["C", "M"] {
+        fs::remove_file(d.join(format!("{}.mask.tsv", acc(g)))).unwrap();
+    }
+    let mut args = vec!["name", "build", "--species", "TST", "--snapshots"];
+    args.extend(snaps.iter().map(|p| s(p)));
+    args.extend(["--profiles", s(mixed_profiles()), "-o", s(&t)]);
+    args.extend(["--records", s(&r), "--mask-reports", s(&d)]);
+    let o = run(&args);
+    assert!(!o.status.success(), "missing reports must be refused");
+    let err = String::from_utf8_lossy(&o.stderr);
+    assert!(
+        err.contains("no mask report <accession>.mask.tsv for TEST_M.1, TEST_C.1"),
+        "{err}"
+    );
+    // A species whose mixture limit is not yet set (SAL: every real species
+    // today) is refused with --mask-reports.
+    let mut args = vec!["name", "build", "--species", "SAL", "--snapshots"];
+    args.extend(snaps.iter().map(|p| s(p)));
+    args.extend(["--profiles", s(mixed_profiles()), "-o", s(&t)]);
+    let reports = mixed_dir().join("mask_reports");
+    args.extend(["--records", s(&r), "--mask-reports", s(&reports)]);
+    let o = run(&args);
+    assert!(!o.status.success());
+    let err = String::from_utf8_lossy(&o.stderr);
+    assert!(
+        err.contains("mixture limit for species SAL is not yet set"),
+        "{err}"
+    );
+    assert!(!t.exists() && !r.exists(), "nothing written");
+}
+
+/// A copy of tests/test-files/outbreak/mixed/mask_reports (a report for each
+/// of the 11 genomes, and PRIV_MIX's) in a new folder.
+fn full_reports(test: &str) -> PathBuf {
+    let d = tmp(test);
+    for e in fs::read_dir(mixed_dir().join("mask_reports")).unwrap() {
+        let e = e.unwrap();
+        fs::copy(e.path(), d.join(e.file_name())).unwrap();
+    }
+    d
+}
+
+/// A later run from the previous table and records reads a flagged record
+/// (fewer than 8 levels) and gives the records and table of one run.
+#[test]
+fn flagged_record_is_read_back_by_a_later_run() {
+    let reports = mixed_dir().join("mask_reports");
+    let s1 = mixed_dir().join("S1.tsv");
+    let s2 = m4_file("S2.tsv");
+    let (full_t, full_r, _) = name_build(
+        "mixed_full",
+        &[s1.clone(), s2.clone()],
+        &["--mask-reports", s(&reports)],
+    );
+    let (t1, r1, _) = name_build("mixed_first", &[s1], &["--mask-reports", s(&reports)]);
+    let (t2, r2, _) = name_build(
+        "mixed_second",
+        &[s2],
+        &["--previous", s(&t1), "--previous-records", s(&r1)],
+    );
+    assert_eq!(fs::read(&t2).unwrap(), fs::read(&full_t).unwrap());
+    let joined = fs::read_to_string(&r1).unwrap() + &fs::read_to_string(&r2).unwrap();
+    assert_eq!(joined, fs::read_to_string(&full_r).unwrap());
+}
+
+/// A small JSON reader for the record lines of these tests, so that the
+/// expected values do not come from cast's own reader. Values are kept as
+/// text; `null` is the text "null".
+#[derive(Debug, Clone)]
+enum J {
+    Text(String),
+    List(Vec<J>),
+    Obj(Vec<(String, J)>),
+}
+
+impl J {
+    fn as_array(&self) -> Vec<&J> {
+        match self {
+            J::List(v) => v.iter().collect(),
+            other => panic!("not a list: {other:?}"),
+        }
+    }
+    fn as_str(&self) -> String {
+        match self {
+            J::Text(t) => t.clone(),
+            other => panic!("not a value: {other:?}"),
+        }
+    }
+}
+
+impl std::ops::Index<&str> for J {
+    type Output = J;
+    fn index(&self, key: &str) -> &J {
+        match self {
+            J::Obj(kv) => {
+                &kv.iter()
+                    .find(|(k, _)| k == key)
+                    .unwrap_or_else(|| panic!("no {key}"))
+                    .1
+            }
+            other => panic!("not an object: {other:?}"),
+        }
+    }
+}
+
+fn cast_json(text: &str) -> J {
+    fn value(b: &[u8], i: &mut usize) -> J {
+        match b[*i] {
+            b'{' => {
+                *i += 1;
+                let mut kv = Vec::new();
+                while b[*i] != b'}' {
+                    if b[*i] == b',' {
+                        *i += 1;
+                    }
+                    let J::Text(k) = value(b, i) else { panic!() };
+                    assert_eq!(b[*i], b':');
+                    *i += 1;
+                    kv.push((k, value(b, i)));
+                }
+                *i += 1;
+                J::Obj(kv)
+            }
+            b'[' => {
+                *i += 1;
+                let mut v = Vec::new();
+                while b[*i] != b']' {
+                    if b[*i] == b',' {
+                        *i += 1;
+                    }
+                    v.push(value(b, i));
+                }
+                *i += 1;
+                J::List(v)
+            }
+            b'"' => {
+                // Records of these tests hold no escapes.
+                let start = *i + 1;
+                let end = start + b[start..].iter().position(|&c| c == b'"').unwrap();
+                *i = end + 1;
+                J::Text(String::from_utf8(b[start..end].to_vec()).unwrap())
+            }
+            _ => {
+                let start = *i;
+                while !matches!(b[*i], b',' | b']' | b'}') {
+                    *i += 1;
+                }
+                J::Text(String::from_utf8(b[start..*i].to_vec()).unwrap())
+            }
+        }
+    }
+    let mut i = 0;
+    value(text.as_bytes(), &mut i)
+}
+
+/// `cast name ...` that must succeed; returns (stdout, stderr).
+fn ok_with_stderr(args: &[&str]) -> (String, String) {
+    let o = run(args);
+    let err = String::from_utf8(o.stderr).unwrap();
+    assert!(o.status.success(), "cast {args:?} failed: {err}");
+    (String::from_utf8(o.stdout).unwrap(), err)
+}
+
+/// Counts and warnings of `--mask-reports` (review of issue 85): stdout gives
+/// the reports read and the genomes flagged, for build and for assign; stderr
+/// names every `*.mask.tsv` of the folder that matches no genome of the run,
+/// and a report whose own flag differs from the flag made from its counts. An
+/// isolate without a report is refused. With `--spoken`, the flagged
+/// M has the spoken forms of the 4 numbered levels it joined (t50 to t5).
+#[test]
+fn mask_report_counts_and_warnings() {
+    // A's report says "mixed" in its own flag column, but its counts (0
+    // mixed) are under the limit: the flag made from the counts is used.
+    let reports = full_reports("mask_counts_reports");
+    let a = reports.join("TEST_A.1.mask.tsv");
+    let text = fs::read_to_string(&a)
+        .unwrap()
+        .replace("\t1000\t\tNA", "\t1000\tmixed\tNA");
+    fs::write(&a, text).unwrap();
+    let d = tmp("mask_counts");
+    let (t, r) = (d.join("table.tsv"), d.join("records.jsonl"));
+    let mut args = vec!["name", "build", "--species", "TST", "--snapshots"];
+    let snaps = with_m();
+    args.extend(snaps.iter().map(|p| s(p)));
+    args.extend([
+        "--profiles",
+        s(mixed_profiles()),
+        "-o",
+        s(&t),
+        "--records",
+        s(&r),
+    ]);
+    args.extend(["--mask-reports", s(&reports), "--spoken"]);
+    let (out, err) = ok_with_stderr(&args);
+    // 11 genomes, 11 reports; PRIV_MIX.mask.tsv names no genome here.
+    assert!(
+        out.starts_with("genomes\t11\nfounders\t9\nmask_reports\t11\nmixed\t1\n"),
+        "{out}"
+    );
+    assert!(
+        err.contains("TEST_A.1.mask.tsv says flag \"mixed\"")
+            && err.contains("is \"\", which is used"),
+        "{err}"
+    );
+    assert!(!record_of(&r, "TEST_A.1").contains("\"flags\""));
+    assert!(
+        err.contains("PRIV_MIX.mask.tsv matches no genome of this run"),
+        "{err}"
+    );
+    assert!(!err.contains("TEST_M.1.mask.tsv matches"), "{err}");
+    let spoken: Vec<&str> = out
+        .lines()
+        .filter(|l| l.starts_with("spoken\tTEST_M.1\t"))
+        .collect();
+    assert_eq!(spoken.len(), 4, "{out}");
+    for (l, level) in spoken.iter().zip(["t50 1-", "t25 1-", "t10 1-", "t5 1-"]) {
+        assert!(l.contains(&format!("TST1 {level}")), "{l}");
+    }
+
+    // assign: one isolate, PRIV_MIX, with its report; the 11 others are unmatched.
+    let (table, records, _) = name_build("mask_counts_m4", &without_m(), &[]);
+    let prof = d.join("PRIV_MIX.castp");
+    fs::copy(mixed_profiles().join("TEST_M.1.castp"), &prof).unwrap();
+    let out_r = d.join("priv.jsonl");
+    let (out, err) = ok_with_stderr(&[
+        "name",
+        "assign",
+        "--table",
+        s(&table),
+        "--founders",
+        s(mixed_profiles()),
+        "--records",
+        s(&records),
+        "-o",
+        s(&out_r),
+        "--mask-reports",
+        s(&reports),
+        s(&prof),
+    ]);
+    assert!(
+        out.starts_with("isolates\t1\nprovisional\t0\nmask_reports\t1\nmixed\t1\n"),
+        "{out}"
+    );
+    for f in [
+        "TEST_A.1.mask.tsv",
+        "TEST_J.1.mask.tsv",
+        "TEST_M.1.mask.tsv",
+    ] {
+        assert!(
+            err.contains(&format!("{f} matches no isolate of this run")),
+            "{err}"
+        );
+    }
+    // An isolate without a report is refused.
+    let other = d.join("PRIV_OTHER.castp");
+    fs::copy(mixed_profiles().join("TEST_M.1.castp"), &other).unwrap();
+    let out_o = d.join("other.jsonl");
+    let o = run(&[
+        "name",
+        "assign",
+        "--table",
+        s(&table),
+        "--founders",
+        s(mixed_profiles()),
+        "--records",
+        s(&records),
+        "-o",
+        s(&out_o),
+        "--mask-reports",
+        s(&reports),
+        s(&other),
+    ]);
+    assert!(!o.status.success());
+    let err = String::from_utf8_lossy(&o.stderr);
+    assert!(
+        err.contains("no mask report <accession>.mask.tsv for PRIV_OTHER"),
+        "{err}"
+    );
+    assert!(!out_o.exists());
+}
+
+/// A previous record with an empty founder is refused unless it is flagged
+/// `mixed` (then the empty founders are the levels it did not join).
+#[test]
+fn empty_founder_only_in_a_flagged_record() {
+    let (t1, r1, _) = name_build("empty_founder_s1", &[m4_file("S1.tsv")], &[]);
+    let text = fs::read_to_string(&r1).unwrap();
+    let edited = text.replacen("\"founder\":\"TEST_A.1\"", "\"founder\":\"\"", 1);
+    assert_ne!(edited, text);
+    let bad = t1.with_file_name("edited.jsonl");
+    fs::write(&bad, edited).unwrap();
+    let d = tmp("empty_founder_s2");
+    let mut args = vec!["name", "build", "--species", "TST", "--snapshots"];
+    let s2 = m4_file("S2.tsv");
+    args.push(s(&s2));
+    let (t, r) = (d.join("t.tsv"), d.join("r.jsonl"));
+    args.extend([
+        "--profiles",
+        s(mixed_profiles()),
+        "-o",
+        s(&t),
+        "--records",
+        s(&r),
+    ]);
+    args.extend(["--previous", s(&t1), "--previous-records", s(&bad)]);
+    let o = run(&args);
+    assert!(!o.status.success(), "an empty founder must be refused");
+    let err = String::from_utf8_lossy(&o.stderr);
+    assert!(err.contains("founder is empty"), "{err}");
+}
+
+/// The mask report that `cast mask --mixture-limit` writes for the hand-written
+/// pileup (5 mixed of 18 tested, 277,777.778 per Mb; above 200,000: `mixed`),
+/// copied as the report of `accession` into a new folder.
+fn cast_mask_report_for(test: &str, accession: &str) -> PathBuf {
+    let dir = tmp(test);
+    let (_, report, _) = default_mask(&dir, &["--mixture-limit", "200000"]);
+    let f = report_fields(&report);
+    assert_eq!(field(&f, "flag"), "mixed");
+    // Every other genome of the m4 set: A's clean report.
+    let reports = dir.join("reports");
+    fs::create_dir_all(&reports).unwrap();
+    let clean = mixed_dir().join("mask_reports/TEST_A.1.mask.tsv");
+    for g in M4_GENOMES {
+        fs::copy(&clean, reports.join(format!("{}.mask.tsv", acc(g)))).unwrap();
+    }
+    fs::write(reports.join(format!("{accession}.mask.tsv")), report).unwrap();
+    reports
+}
+
+/// Chain: a report written by `cast mask` is read by `cast name build
+/// --mask-reports`, and its flag reaches the record of that genome.
+#[test]
+fn cast_mask_report_reaches_the_record() {
+    let reports = cast_mask_report_for("chain_mask", "TEST_I.1");
+    let (_, records, out) = name_build(
+        "chain_build",
+        &without_m(),
+        &["--mask-reports", s(&reports)],
+    );
+    assert!(out.contains("mask_reports\t10\nmixed\t1\n"), "{out}");
+    let i = record_of(&records, "TEST_I.1");
+    assert!(
+        i.contains("\"read_platform\":\"illumina\",\"flags\":[\"mixed\"],\"mask\""),
+        "{i}"
+    );
+}
+
+/// Rule 9 on the hand-built set: I founds nowhere and bridges nothing
+/// (m4/README.md: its lists name only genomes of its own clusters, and no
+/// genome lists I across clusters). Flagged by a report of `cast mask`, it
+/// changes no label, no row of the founder table and nothing in the merged
+/// view; its record differs only by the flag.
+#[test]
+fn rule9_flagging_a_quiet_genome_changes_nothing() {
+    let reports = cast_mask_report_for("rule9_mask", "TEST_I.1");
+    let (t1, r1, _) = name_build(
+        "rule9_flagged",
+        &without_m(),
+        &["--mask-reports", s(&reports)],
+    );
+    let (t0, r0, _) = name_build("rule9_plain", &without_m(), &[]);
+    assert_eq!(fs::read(&t1).unwrap(), fs::read(&t0).unwrap());
+    assert_eq!(labels(&r1), labels(&r0));
+    let want: Vec<(String, String)> = M4_LABELS
+        .iter()
+        .map(|(g, l)| (acc(g), l.to_string()))
+        .collect();
+    assert_eq!(labels(&r1), want);
+    let flagged = fs::read_to_string(&r1).unwrap();
+    let plain = fs::read_to_string(&r0).unwrap();
+    // J lists I; each such entry says "mixed":true.
+    assert_eq!(
+        flagged.matches(",\"mixed\":true").count(),
+        flagged.matches("{\"accession\":\"TEST_I.1\"").count()
+    );
+    assert_eq!(
+        flagged
+            .replacen(",\"flags\":[\"mixed\"]", "", 1)
+            .replace(",\"mixed\":true", ""),
+        plain,
+        "only the flag of I differs"
+    );
+    assert_eq!(
+        name_merged("rule9_merged_flagged", &t1, &[&r1]),
+        name_merged("rule9_merged_plain", &t0, &[&r0])
+    );
+}
+
+/// A flagged genome that joins no level from t50 down has a label with no
+/// numbered level, so `--spoken` writes no spoken line for it. A is first in
+/// the order: flagged, it joins nothing, its record still has 8 levels (all
+/// with a null founder) and its label is the bare species label `TST1`.
+#[test]
+fn flagged_genome_that_joins_nothing_has_no_spoken_form() {
+    let reports = cast_mask_report_for("spoken_a_mask", "TEST_A.1");
+    let (_, r, out) = name_build(
+        "spoken_a",
+        &without_m(),
+        &["--mask-reports", s(&reports), "--spoken"],
+    );
+    let a = record_of(&r, &acc("A"));
+    assert_eq!(json_field(&a, "label"), "\"TST1\"", "{a}");
+    let lv = levels(&a);
+    assert_eq!(lv.len(), 8, "{a}");
+    assert!(lv.iter().all(|l| l.1 == "null"), "{a}");
+    assert!(
+        !out.lines().any(|l| l.starts_with("spoken\tTEST_A.1\t")),
+        "{out}"
+    );
+    assert!(
+        out.lines().any(|l| l.starts_with("spoken\tTEST_B.1\t")),
+        "{out}"
+    );
+}
+
+/// Ant (2026-12-14): a flagged private isolate keeps its provisional part.
+/// m4's PRIV_L would found at t5 (m4/README.md: `TST1-L1:3.3.P-LABX-1-78e7`);
+/// flagged, it has the same label, `provisional_at` 5, the flag, and takes
+/// counter value 1.
+#[test]
+fn flagged_private_isolate_keeps_its_provisional_part() {
+    let (table, records, _) = name_build("priv_l_table", &without_m(), &[]);
+    let d = tmp("priv_l");
+    let prof = d.join("PRIV_L.castp");
+    ok(&["profile", s(&m4_file("PRIV_L.fa.gz")), "-o", s(&prof)]);
+    let reports = d.join("reports");
+    fs::create_dir_all(&reports).unwrap();
+    fs::copy(
+        mixed_dir().join("mask_reports/TEST_M.1.mask.tsv"),
+        reports.join("PRIV_L.mask.tsv"),
+    )
+    .unwrap();
+    let counter = d.join("counter");
+    fs::write(&counter, "1\n").unwrap();
+    let out = d.join("priv.jsonl");
+    let stdout = ok(&[
+        "name",
+        "assign",
+        "--table",
+        s(&table),
+        "--founders",
+        s(mixed_profiles()),
+        "--records",
+        s(&records),
+        "--lab",
+        "LABX",
+        "--counter",
+        s(&counter),
+        "--mask-reports",
+        s(&reports),
+        "-o",
+        s(&out),
+        s(&prof),
+    ]);
+    assert!(
+        stdout.contains("provisional\t1\nmask_reports\t1\nmixed\t1\n"),
+        "{stdout}"
+    );
+    let r = fs::read_to_string(&out).unwrap();
+    assert_eq!(json_field(&r, "label"), "\"TST1-L1:3.3.P-LABX-1-78e7\"");
+    assert_eq!(json_field(&r, "provisional_at"), "5");
+    assert!(r.contains(",\"flags\":[\"mixed\"],\"mask\""), "{r}");
+    assert_eq!(fs::read_to_string(&counter).unwrap(), "2\n");
+}
+
+/// The flag in each list entry (Ant, 2026-12-14): a node that does not hold
+/// M's record still never bridges through M. PRIV_BX is B's profile named as a
+/// private isolate against the build with M flagged: it joins B at every level
+/// and lists B (0) and M (0, its founder A at t250 to t5). The merged view of
+/// the public records WITHOUT M's record, plus PRIV_BX's record, does not join
+/// A and B: the entry of M says "mixed":true. Control: with that key taken out
+/// of the entries, the view joins A and B through M.
+#[test]
+fn merged_view_without_the_flagged_record_never_bridges() {
+    let reports = mixed_dir().join("mask_reports");
+    let (table, records, _) = name_build("bx_table", &with_m(), &["--mask-reports", s(&reports)]);
+    let d = tmp("bx");
+    let prof = d.join("PRIV_BX.castp");
+    fs::copy(mixed_profiles().join("TEST_B.1.castp"), &prof).unwrap();
+    let out = d.join("bx.jsonl");
+    ok(&[
+        "name",
+        "assign",
+        "--table",
+        s(&table),
+        "--founders",
+        s(mixed_profiles()),
+        "--records",
+        s(&records),
+        "-o",
+        s(&out),
+        s(&prof),
+    ]);
+    let bx = fs::read_to_string(&out).unwrap();
+    assert_eq!(json_field(&bx, "label"), "\"TST1-L2:2.2.2.2.2\"");
+    let lv = levels(&bx);
+    assert_eq!(lv.len(), 8);
+    for (t, f, within) in &lv {
+        assert_eq!(f, &acc("B"), "t{t}");
+        let m_founder = if *t >= 5 { acc("A") } else { "null".into() };
+        assert_eq!(
+            within,
+            &vec![(acc("B"), acc("B")), (acc("M"), m_founder)],
+            "t{t}"
+        );
+    }
+    // Public records without M's line.
+    let without_m_record: String = fs::read_to_string(&records)
+        .unwrap()
+        .lines()
+        .filter(|l| json_field(l, "accession") != "\"TEST_M.1\"")
+        .map(|l| format!("{l}\n"))
+        .collect();
+    let public = d.join("public_without_m.jsonl");
+    fs::write(&public, &without_m_record).unwrap();
+    assert_eq!(without_m_record.lines().count(), 10);
+    let (view, _, joins) = name_merged("bx_merged", &table, &[&public, &out]);
+    let (view0, _, _) = name_merged("bx_merged_m4", &table, &[&public]);
+    assert_eq!(view, view0, "A and B are not joined");
+    // The links PRIV_BX-M, A side M, B side PRIV_BX: not joined.
+    for t in [250, 100, 50, 25, 10, 5] {
+        let want = format!("{t}\t{NOT_JOINED}");
+        assert!(body(&joins).contains(&want.as_str()), "{t}:\n{joins}");
+    }
+    // Control: without the key in the entries, M bridges.
+    let stripped = d.join("bx_stripped.jsonl");
+    fs::write(&stripped, bx.replace(",\"mixed\":true", "")).unwrap();
+    let (_, _, joins) = name_merged("bx_merged_stripped", &table, &[&public, &stripped]);
+    let want = "50\tTEST_A.1\t1\tTEST_B.1\t2\t1\t1\t1\tbridge\tTEST_A.1\t1";
+    assert!(body(&joins).contains(&want), "{joins}");
+}

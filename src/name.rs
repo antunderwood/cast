@@ -24,7 +24,7 @@
 
 use crate::profile::Profile;
 use crate::recomb::{filtered_distance, FilterParams, FilteredComparison};
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::fmt::Write as _;
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
@@ -161,6 +161,14 @@ pub enum NameError {
          because one comparison holds 2 profiles"
     )]
     MemoryLimit(usize),
+    #[error(
+        "--mask-reports: the mixture limit for species {0} is not yet set (record 0017: it is \
+         fixed per species by the spec version after calibration), so no genome can be \
+         flagged mixed"
+    )]
+    NoMixtureLimit(String),
+    #[error("--mask-reports {}: no mask report <accession>.mask.tsv for {missing}", dir.display())]
+    MaskReportsMissing { dir: PathBuf, missing: String },
 }
 
 /// The smallest limit on the profiles in memory: one comparison holds 2.
@@ -276,9 +284,14 @@ pub struct RecordLevel {
 pub struct WithinT {
     pub accession: String,
     pub profile_hash: String,
-    /// The founder of that genome at this level: its cluster.
+    /// The founder of that genome at this level: its cluster. Empty, written
+    /// as `null`, where the genome has no cluster: a genome flagged `mixed`
+    /// below the last level it joined (issue 85).
     pub founder: String,
     pub comparison: FilteredComparison,
+    /// The listed genome is flagged `mixed` (issue 85): written as
+    /// `"mixed":true` after the distances, only when true.
+    pub mixed: bool,
 }
 
 /// A public genome named earlier: what the list of genomes within `t` needs
@@ -290,8 +303,11 @@ pub struct PublicGenome {
     pub profile_hash: String,
     pub snapshot_id: String,
     pub first_public_date: String,
-    /// Founder accession at each level of [`LADDER`].
+    /// Founder accession at each level of [`LADDER`]. Empty below the last
+    /// level that a genome flagged `mixed` joined (issue 85).
     pub founders: [String; 8],
+    /// The genome is flagged `mixed` in its record (issue 85).
+    pub mixed: bool,
 }
 
 impl PublicGenome {
@@ -306,6 +322,7 @@ impl PublicGenome {
             snapshot_id: r.snapshot_id.clone(),
             first_public_date: r.first_public_date.clone()?,
             founders: std::array::from_fn(|i| r.levels[i].founder.clone()),
+            mixed: r.mixed,
         })
     }
 }
@@ -334,8 +351,13 @@ pub struct Record {
     pub first_public_date: Option<String>,
     /// `None` when not given (a private isolate named without --read-platform).
     pub read_platform: Option<String>,
+    /// The mask report of the genome has the flag `mixed` (record 0017, issue
+    /// 85): the genome founds no cluster and bridges no two clusters.
+    pub mixed: bool,
     pub mask: String,
-    /// Coarse to fine. A private isolate has only the levels it joined.
+    /// Coarse to fine. A private isolate has only the levels it joined. A
+    /// genome flagged `mixed` has all 8; below the last level it joined, the
+    /// founder is empty (written as null) and the list is kept (issue 85).
     pub levels: Vec<RecordLevel>,
     /// Anchors were chosen when the genome was named, in this snapshot.
     pub anchors_snapshot_id: String,
@@ -772,36 +794,62 @@ pub fn record_json(r: &Record) -> String {
         opt(&r.read_platform),
     )
     .unwrap();
-    // Only records of private isolates carry the flags (record 0013).
-    if let Some(m) = r.private {
-        let flags = if m.ont_only { "\"ont-only\"" } else { "" };
-        write!(s, "\"flags\":[{flags}],").unwrap();
+    // Records of private isolates always carry the flags (record 0013); a
+    // record of `build` only when it has one, so that the bytes of a record
+    // without a flag do not change (issue 85). The words come in a fixed
+    // order.
+    let words: Vec<&str> = [
+        (r.private.is_some_and(|m| m.ont_only), "\"ont-only\""),
+        (r.mixed, "\"mixed\""),
+    ]
+    .iter()
+    .filter(|(on, _)| *on)
+    .map(|(_, w)| *w)
+    .collect();
+    if r.private.is_some() || !words.is_empty() {
+        write!(s, "\"flags\":[{}],", words.join(",")).unwrap();
     }
     write!(s, "\"mask\":{},\"levels\":[", json_str(&r.mask)).unwrap();
     for (i, l) in r.levels.iter().enumerate() {
         if i > 0 {
             s.push(',');
         }
+        // No founder (a flagged genome below its cut, issue 85): null values.
+        let (founder, hash, comparison) = if l.founder.is_empty() {
+            let nulls = "\"d\":null,\"n\":null,\"d_filtered\":null,\"n_filtered\":null,\
+                         \"d_per_mb_shared\":null";
+            ("null".to_string(), "null".to_string(), nulls.to_string())
+        } else {
+            (
+                json_str(&l.founder),
+                json_str(&l.founder_profile_hash),
+                json_comparison(&l.comparison),
+            )
+        };
         write!(
             s,
-            "{{\"t\":{},\"founder\":{},\"founder_profile_hash\":{},{},\"within_t\":[",
+            "{{\"t\":{},\"founder\":{founder},\"founder_profile_hash\":{hash},{comparison},\
+             \"within_t\":[",
             l.t,
-            json_str(&l.founder),
-            json_str(&l.founder_profile_hash),
-            json_comparison(&l.comparison)
         )
         .unwrap();
         for (i, w) in l.within_t.iter().enumerate() {
             if i > 0 {
                 s.push(',');
             }
+            // No cluster at this level (a flagged genome cut above it): null.
+            let founder = if w.founder.is_empty() {
+                "null".to_string()
+            } else {
+                json_str(&w.founder)
+            };
             write!(
                 s,
-                "{{\"accession\":{},\"profile_hash\":{},\"founder\":{},{}}}",
+                "{{\"accession\":{},\"profile_hash\":{},\"founder\":{founder},{}{}}}",
                 json_str(&w.accession),
                 json_str(&w.profile_hash),
-                json_str(&w.founder),
-                json_comparison(&w.comparison)
+                json_comparison(&w.comparison),
+                if w.mixed { ",\"mixed\":true" } else { "" }
             )
             .unwrap();
         }
@@ -936,6 +984,35 @@ impl State {
         }
         s
     }
+    /// The label of a genome that joined only the first `joined` levels and
+    /// founds nowhere: a genome flagged `mixed` (issue 85; spec issue 81
+    /// section 3.4). It keeps the numbers of the levels it joined and has no
+    /// finer level, and no provisional part, because it is public. With all 8
+    /// levels joined, it is the full label. Where it joined no level from t50
+    /// down, no level is numbered, so the label is the species code and spec
+    /// major version only (`TST1`).
+    pub(crate) fn label_cut(
+        &self,
+        species: &str,
+        spec_version: &str,
+        founders: &[String; 8],
+        joined: usize,
+    ) -> String {
+        if joined >= LADDER.len() {
+            return self.label(species, spec_version, founders);
+        }
+        let mut s = format!("{species}{}", spec_major(spec_version));
+        for (level, f) in founders.iter().enumerate().take(joined).skip(T50) {
+            let sep = match level {
+                T50 => "-L",
+                l if l == T50 + 1 => ":",
+                _ => ".",
+            };
+            let n = self.number[&(level, f.clone())];
+            write!(s, "{sep}{n}").unwrap();
+        }
+        s
+    }
 }
 
 /// A candidate passes step 2 of the leader rule (SPEC 7.3): filtered `d <= t`,
@@ -973,6 +1050,26 @@ pub fn build(
     species: &str,
     previous: Option<(FounderTable, Vec<PublicGenome>)>,
     snapshots: &[Snapshot],
+    load: &Loader<'_>,
+    res: Resources,
+) -> Result<(FounderTable, Vec<Record>), NameError> {
+    build_flagged(species, previous, snapshots, &BTreeSet::new(), load, res)
+}
+
+/// [`build`], with the genomes whose accession is in `mixed` flagged `mixed`
+/// by their mask report (record 0017, issue 85). A flagged genome follows
+/// steps 2 and 3 of the leader rule like any other, but is not eligible to
+/// found a cluster: where it would found one, its record stops at the last
+/// level it joined ([`State::label_cut`]), it lists genomes within `t` only
+/// at those levels, and it adds no row to the founder table. So it is never a
+/// candidate for a later genome, and every other label is the one it would
+/// have without the flagged genome. Accessions in `mixed` that the snapshots
+/// do not name are not used.
+pub fn build_flagged(
+    species: &str,
+    previous: Option<(FounderTable, Vec<PublicGenome>)>,
+    snapshots: &[Snapshot],
+    mixed: &BTreeSet<String>,
     load: &Loader<'_>,
     res: Resources,
 ) -> Result<(FounderTable, Vec<Record>), NameError> {
@@ -1109,6 +1206,24 @@ pub fn build(
                 };
                 name_one(&state, sites[gi], &pair)?
             };
+            // A genome flagged `mixed` is not eligible to found (record 0017):
+            // it keeps the levels it joined and founds nowhere.
+            let flagged = mixed.contains(&g.accession);
+            let joined = levels.len();
+            if flagged {
+                // Below its cut it has no founder, but keeps its lists (Ant,
+                // 2026-12-14): the outbreak query still finds it there.
+                for &tl in &LADDER[joined..] {
+                    levels.push(RecordLevel {
+                        t: tl,
+                        founder: String::new(),
+                        founder_profile_hash: String::new(),
+                        comparison: selfc,
+                        within_t: Vec::new(),
+                    });
+                }
+            }
+            let founds_at = founds_at.filter(|_| !flagged);
             // Step 3: the genome founds a cluster here and at every finer level.
             if let Some(level) = founds_at {
                 for (l, &tl) in LADDER.iter().enumerate().skip(level) {
@@ -1138,7 +1253,9 @@ pub fn build(
                     label: String::new(),
                 });
             }
-            let label = state.label(species, &spec_version, &founders);
+            // All 8 levels unless the genome is flagged and would found.
+            let joined = if flagged { joined } else { LADDER.len() };
+            let label = state.label_cut(species, &spec_version, &founders, joined);
             if founds_at.is_some() {
                 let last = state.rows.len() - 1;
                 state.rows[last].label = label.clone();
@@ -1151,6 +1268,7 @@ pub fn build(
                 snapshot_id: e.snapshot_id.clone(),
                 first_public_date: g.first_public_date.clone(),
                 founders: founders.clone(),
+                mixed: flagged,
             });
             records.push(Record {
                 spec_version: spec_version.clone(),
@@ -1162,6 +1280,7 @@ pub fn build(
                 profile_hash: g.profile_hash.clone(),
                 first_public_date: Some(g.first_public_date.clone()),
                 read_platform: Some(g.read_platform.clone()),
+                mixed: flagged,
                 mask: MASK_STATEMENT.to_string(),
                 levels,
                 anchors_snapshot_id: e.snapshot_id.clone(),
@@ -1417,6 +1536,7 @@ pub(crate) fn within_t_genomes(
                     profile_hash: e.profile_hash.clone(),
                     founder: e.founders[level].clone(),
                     comparison: *c,
+                    mixed: e.mixed,
                 });
             }
         }

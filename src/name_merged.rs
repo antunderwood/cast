@@ -18,13 +18,22 @@
 //!
 //! The founder table gives the numbers at every level (the label has none for
 //! t250 and t100) and the order of the founders, so it is an input.
+//!
+//! A genome flagged `mixed` (record 0017, issue 85) never bridges: a link with
+//! a flagged genome at either end joins nothing. A join between two clusters
+//! that only such links hold is not made; the joins report lists it with
+//! `bridge` = `mixed-not-joined`. A listed genome is flagged when its entry
+//! says `"mixed":true` or its own record has the flag, so a flagged genome
+//! never bridges even when its own record is not given.
 
 use crate::name::{
     check_spec, check_table, read_founder_table, write_atomic, FounderTable, NameError, State,
     LADDER,
 };
-use crate::name_records::{check_level_ts, json_list, json_string, read_json_lines, Json};
-use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
+use crate::name_records::{
+    check_level_ts, json_list, json_string, read_json_lines, record_mixed, Json,
+};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
@@ -49,7 +58,11 @@ pub struct GenomeRef {
 pub struct Link {
     pub accession: String,
     pub profile_hash: String,
+    /// Empty where the record says `null`: a genome flagged `mixed` that has
+    /// no cluster at this level (issue 85). Such an entry joins nothing.
     pub founder: String,
+    /// The entry says `"mixed":true`: the listed genome is flagged (issue 85).
+    pub mixed: bool,
 }
 
 /// What the merged view reads from one record.
@@ -61,6 +74,8 @@ pub struct RecordLinks {
     pub profile_hash: String,
     pub spec_version: String,
     pub species: String,
+    /// The record has the flag `mixed` (record 0017, issue 85).
+    pub mixed: bool,
     /// `levels[i]` is the level `LADDER[i]`: 8 levels for a public record,
     /// the levels joined for a private one.
     pub levels: Vec<LevelLinks>,
@@ -70,7 +85,9 @@ pub struct RecordLinks {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LevelLinks {
     pub t: u64,
-    /// The founder (cluster) of the genome at this level.
+    /// The founder (cluster) of the genome at this level. Empty accession
+    /// and hash where the record says null: a genome flagged `mixed` below
+    /// the last level it joined (issue 85); it then has no cluster here.
     pub founder: GenomeRef,
     /// The earlier genomes within `t`.
     pub within_t: Vec<Link>,
@@ -118,6 +135,12 @@ pub struct JoinRow {
     /// Distinct genomes of cluster a, and of cluster b, in those links.
     pub genomes_a: usize,
     pub genomes_b: usize,
+    /// The join is made. `false`: every link between the two clusters has a
+    /// genome flagged `mixed` at one end (issue 85), so the join is not made;
+    /// `links` and the genomes then count those links.
+    pub joined: bool,
+    /// The group of the join; for a join not made, the group of cluster a
+    /// (the text writes `NA`).
     pub group: String,
     pub group_number: usize,
 }
@@ -186,6 +209,10 @@ struct JoinLinks<'a> {
 /// not a founder of that level in the table; a genome put in two clusters at
 /// one level.
 ///
+/// A link with a genome flagged `mixed` at either end (issue 85) joins
+/// nothing; a pair of clusters that only such links connect is reported as
+/// not joined ([`JoinRow::joined`]).
+///
 /// Memory: one entry per genome named, and per level the cluster of each
 /// genome and the links between two different clusters only.
 pub fn merge(table: FounderTable, records: &[RecordLinks]) -> Result<Merged, NameError> {
@@ -234,7 +261,9 @@ pub fn merge(table: FounderTable, records: &[RecordLinks]) -> Result<Merged, Nam
         }
         let mut genomes = vec![(rec.accession.as_str(), rec.profile_hash.as_str())];
         for l in &rec.levels {
-            genomes.push((&l.founder.accession, &l.founder.profile_hash));
+            if !l.founder.accession.is_empty() {
+                genomes.push((&l.founder.accession, &l.founder.profile_hash));
+            }
             for w in &l.within_t {
                 genomes.push((&w.accession, &w.profile_hash));
                 listed.insert(&w.accession);
@@ -268,6 +297,12 @@ pub fn merge(table: FounderTable, records: &[RecordLinks]) -> Result<Merged, Nam
         .iter()
         .filter(|a| !record_at.contains_key(*a))
         .count();
+    // Genomes flagged `mixed` in their own record (issue 85).
+    let flagged: HashSet<&str> = records
+        .iter()
+        .filter(|r| r.mixed)
+        .map(|r| r.accession.as_str())
+        .collect();
     let mut out = Merged {
         view: Vec::new(),
         groups: Vec::new(),
@@ -311,20 +346,41 @@ pub fn merge(table: FounderTable, records: &[RecordLinks]) -> Result<Merged, Nam
         // clusters (smaller row first).
         let mut cluster_of: HashMap<&str, (usize, &Source)> = HashMap::new();
         let mut joins: BTreeMap<(usize, usize), JoinLinks> = BTreeMap::new();
+        // Links with a flagged genome at one end: they join nothing.
+        let mut mixed_joins: BTreeMap<(usize, usize), JoinLinks> = BTreeMap::new();
         for rec in records {
             let Some(l) = rec.levels.get(level) else {
                 continue;
             };
-            let own = cluster(rec, &l.founder.accession)?;
-            put(&mut cluster_of, &rec.accession, own, rec, &state, t)?;
+            // A flagged genome below its cut has no cluster: its listed
+            // genomes are placed, but it links nothing (issue 85).
+            let own = if l.founder.accession.is_empty() {
+                None
+            } else {
+                let own = cluster(rec, &l.founder.accession)?;
+                put(&mut cluster_of, &rec.accession, own, rec, &state, t)?;
+                Some(own)
+            };
             for w in &l.within_t {
+                // A flagged genome with no cluster at this level: no link.
+                if w.founder.is_empty() {
+                    continue;
+                }
                 let c = cluster(rec, &w.founder)?;
                 put(&mut cluster_of, &w.accession, c, rec, &state, t)?;
+                let Some(own) = own else {
+                    continue;
+                };
                 if c == own {
                     continue;
                 }
                 let (x, y) = (rec.accession.as_str(), w.accession.as_str());
-                let j = joins.entry((own.min(c), own.max(c))).or_default();
+                let held = if rec.mixed || w.mixed || flagged.contains(y) {
+                    &mut mixed_joins
+                } else {
+                    &mut joins
+                };
+                let j = held.entry((own.min(c), own.max(c))).or_default();
                 j.pairs.insert((x.min(y), x.max(y)));
                 let (side_own, side_c) = if own < c {
                     (&mut j.a, &mut j.b)
@@ -377,7 +433,15 @@ pub fn merge(table: FounderTable, records: &[RecordLinks]) -> Result<Merged, Nam
                 longest_chain: diameter(clusters, &adj, &mut dist),
             });
         }
-        for (&(a, b), j) in &joins {
+        // Joins made, and pairs that only flagged links hold, by the two rows.
+        // A pair with both kinds of link is a made join: `joins` comes last in
+        // the chain, so its entry replaces the `mixed-not-joined` one.
+        let rows: BTreeMap<(usize, usize), (&JoinLinks, bool)> = mixed_joins
+            .iter()
+            .map(|(k, j)| (*k, (j, false)))
+            .chain(joins.iter().map(|(k, j)| (*k, (j, true))))
+            .collect();
+        for (&(a, b), &(j, joined)) in &rows {
             let g = find(&mut parent, a);
             out.joins.push(JoinRow {
                 t,
@@ -388,6 +452,7 @@ pub fn merge(table: FounderTable, records: &[RecordLinks]) -> Result<Merged, Nam
                 links: j.pairs.len(),
                 genomes_a: j.a.len(),
                 genomes_b: j.b.len(),
+                joined,
                 group: state.rows[g].accession.clone(),
                 group_number: number[g],
             });
@@ -508,9 +573,17 @@ pub fn joins_text(
     let mut s = header(JOINS_MAGIC, spec_version, species, snapshots);
     writeln!(s, "{JOINS_HEADER}").unwrap();
     for r in rows {
+        let (bridge, group, number) = match (r.joined, r.bridge()) {
+            (false, _) => ("mixed-not-joined", "NA".to_string(), "NA".to_string()),
+            (true, b) => (
+                if b { "bridge" } else { "-" },
+                r.group.clone(),
+                r.group_number.to_string(),
+            ),
+        };
         writeln!(
             s,
-            "{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}",
+            "{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{bridge}\t{group}\t{number}",
             r.t,
             r.cluster_a,
             r.number_a,
@@ -519,9 +592,6 @@ pub fn joins_text(
             r.links,
             r.genomes_a,
             r.genomes_b,
-            if r.bridge() { "bridge" } else { "-" },
-            r.group,
-            r.group_number
         )
         .unwrap();
     }
@@ -551,6 +621,10 @@ fn levels_expected(v: &Json) -> Result<usize, String> {
     if v.get("private").is_none() {
         return Ok(LADDER.len());
     }
+    levels_expected_private(v)
+}
+
+fn levels_expected_private(v: &Json) -> Result<usize, String> {
     match v.get("provisional_at") {
         Some(Json::Null) => Ok(LADDER.len()),
         Some(Json::Num(_)) => {
@@ -567,6 +641,7 @@ fn levels_expected(v: &Json) -> Result<usize, String> {
 fn links_of(v: &Json, source: Source) -> Result<RecordLinks, String> {
     let raw = json_list(v, "levels")?;
     let want = levels_expected(v)?;
+    let mixed = record_mixed(v)?;
     if raw.len() != want {
         return Err(format!(
             "{} levels, expected {want} (t {} first): the record is cut short",
@@ -590,18 +665,47 @@ fn links_of(v: &Json, source: Source) -> Result<RecordLinks, String> {
                      before issue 64 was changed to list every genome; make it again"
                 ));
             }
+            // null: a flagged genome with no cluster at this level (issue 85).
+            let founder = match w.get("founder") {
+                Some(Json::Null) => String::new(),
+                _ => json_string(w, "founder")?,
+            };
+            let entry_mixed = match w.get("mixed") {
+                None => false,
+                Some(Json::Bool(true)) => true,
+                _ => {
+                    return Err(format!(
+                        "level t{t}: mixed in within_t must be true or absent"
+                    ))
+                }
+            };
             within_t.push(Link {
                 accession: json_string(w, "accession")?,
                 profile_hash: json_string(w, "profile_hash")?,
-                founder: json_string(w, "founder")?,
+                founder,
+                mixed: entry_mixed,
             });
         }
-        levels.push(LevelLinks {
-            t,
-            founder: GenomeRef {
+        // null founder: only in a record flagged mixed, below its cut (issue 85).
+        let founder = match l.get("founder") {
+            Some(Json::Null) if mixed && v.get("private").is_none() => GenomeRef {
+                accession: String::new(),
+                profile_hash: String::new(),
+            },
+            _ => GenomeRef {
                 accession: json_string(l, "founder")?,
                 profile_hash: json_string(l, "founder_profile_hash")?,
             },
+        };
+        if let (Some(prev), false) = (levels.last(), founder.accession.is_empty()) {
+            let prev: &LevelLinks = prev;
+            if prev.founder.accession.is_empty() {
+                return Err(format!("level t{t}: a founder after a level with none"));
+            }
+        }
+        levels.push(LevelLinks {
+            t,
+            founder,
             within_t,
         });
     }
@@ -611,6 +715,7 @@ fn links_of(v: &Json, source: Source) -> Result<RecordLinks, String> {
         profile_hash: json_string(v, "profile_hash")?,
         spec_version: json_string(v, "spec_version")?,
         species: json_string(v, "species")?,
+        mixed,
         levels,
     })
 }
@@ -713,6 +818,7 @@ mod tests {
             profile_hash: format!("hash-{acc}"),
             spec_version: crate::SPEC_VERSION.into(),
             species: "TST".into(),
+            mixed: false,
             levels: LADDER
                 .iter()
                 .zip(&founders)
@@ -729,6 +835,7 @@ mod tests {
                                 accession: a.into(),
                                 profile_hash: h.into(),
                                 founder: f.into(),
+                                mixed: false,
                             })
                             .collect()
                     } else {
@@ -737,6 +844,59 @@ mod tests {
                 })
                 .collect(),
         }
+    }
+
+    /// Issue 85, worked out by hand: at t50, X1 (cluster A, not flagged)
+    /// lists F and M1 (cluster A, flagged `mixed`) lists Y1 (cluster F). The
+    /// pair A-F has both kinds of link: the join is made, and only X1's link
+    /// counts. With M1 alone, the join is not made and the text says
+    /// `mixed-not-joined`, with no group.
+    #[test]
+    fn made_join_wins_over_mixed_links() {
+        let t = m4_table();
+        let f_hash = hash_of(&t, "TEST_F.1");
+        let f = ("TEST_F.1", f_hash.as_str(), "TEST_F.1");
+        let y1 = ("Y1", "hash-Y1", "TEST_F.1");
+        let mut m1 = record(&t, "M1", 2, &[y1]);
+        m1.mixed = true;
+        let both = merge(t.clone(), &[record(&t, "X1", 1, &[f]), m1.clone()]).unwrap();
+        let j: Vec<_> = both
+            .joins
+            .iter()
+            .map(|j| (j.t, j.links, j.genomes_a, j.genomes_b, j.joined))
+            .collect();
+        assert_eq!(j, [(50, 1, 1, 1, true)]);
+        let g: Vec<_> = both
+            .view
+            .iter()
+            .filter(|r| r.t == 50 && r.founder == "TEST_F.1")
+            .map(|r| r.group.as_str())
+            .collect();
+        assert_eq!(g, ["TEST_A.1"], "A and F are one group");
+        let alone = merge(t.clone(), &[m1]).unwrap();
+        let j: Vec<_> = alone
+            .joins
+            .iter()
+            .map(|j| (j.t, j.links, j.genomes_a, j.genomes_b, j.joined))
+            .collect();
+        assert_eq!(j, [(50, 1, 1, 1, false)]);
+        let text = joins_text("v", "TST", &[], &alone.joins);
+        assert!(
+            text.ends_with("\n50\tTEST_A.1\t1\tTEST_F.1\t4\t1\t1\t1\tmixed-not-joined\tNA\tNA\n"),
+            "{text}"
+        );
+        assert!(alone
+            .view
+            .iter()
+            .filter(|r| r.t == 50 && r.founder == "TEST_F.1")
+            .all(|r| r.group == "TEST_F.1"));
+        // The flag in the list entry alone (no record of the flagged genome
+        // given): X2 lists Y1 with "mixed":true. Not joined.
+        let mut x2 = record(&t, "X2", 3, &[y1]);
+        x2.levels[2].within_t[0].mixed = true;
+        let entry = merge(t.clone(), &[x2]).unwrap();
+        let j: Vec<_> = entry.joins.iter().map(|j| (j.t, j.joined)).collect();
+        assert_eq!(j, [(50, false)]);
     }
 
     /// Worked out by hand: at t50, cluster A (number 1) and cluster F

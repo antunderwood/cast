@@ -30,7 +30,7 @@ use crate::name::{
 };
 use crate::profile::Profile;
 use crate::recomb::{FilterParams, FilteredComparison};
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -80,6 +80,8 @@ pub struct Summary {
     /// Profile files read (issue 71): each isolate twice, and every public
     /// genome once for each block of isolates (SPEC 7.9).
     pub profile_reads: u64,
+    /// What the mask reports gave (issue 85), when a folder was given.
+    pub mask_reports: Option<crate::name_records::MaskFlags>,
 }
 
 /// One private isolate: its name (the profile file stem), its profile file and
@@ -212,6 +214,21 @@ impl Drop for CounterLock {
 /// The counter is written first: if the records then fail to write, numbers
 /// are skipped, never given twice. Nothing is written if a check fails.
 pub fn run(o: &Options) -> Result<Summary, NameError> {
+    run_with_mask_reports(o, None)
+}
+
+/// [`run`], with a folder of mask reports of `cast mask` (issue 85): the
+/// report of an isolate is `<isolate>.mask.tsv`, where `<isolate>` is the
+/// profile file stem. Every isolate must have one. An isolate above the
+/// mixture limit of the species (fixed by the spec version; see
+/// [`crate::name_records::read_mask_flags`]) carries the flag `mixed` in its
+/// record, and the merged view joins no two clusters through it. The public
+/// genomes keep the flags of their records. The reports are read before any
+/// distance.
+pub fn run_with_mask_reports(
+    o: &Options,
+    mask_reports: Option<&Path>,
+) -> Result<Summary, NameError> {
     Resources {
         threads: o.threads,
         max_profiles: o.max_profiles,
@@ -244,6 +261,16 @@ pub fn run(o: &Options) -> Result<Summary, NameError> {
         }
         names.push(name.to_string());
     }
+    let flags = mask_reports
+        .map(|dir| {
+            crate::name_records::read_mask_flags(
+                dir,
+                &table.species,
+                names.iter().map(String::as_str),
+            )
+        })
+        .transpose()?;
+    let mixed: BTreeSet<String> = flags.as_ref().map(|f| f.mixed.clone()).unwrap_or_default();
     // Fail before any distance: the profile file of every public genome
     // (founders included) must exist. Hashes are checked when each is read.
     for g in &public {
@@ -282,13 +309,14 @@ pub fn run(o: &Options) -> Result<Summary, NameError> {
         })
     };
     let Some((lab, counter)) = o.provisional else {
-        let (records, _) = assign(table, &public, &isolates, &load, &reads, None, o)?;
+        let (records, _) = assign(table, &public, &isolates, &mixed, &load, &reads, None, o)?;
         write_records(o.output, &records)?;
         return Ok(Summary {
             isolates: records.len(),
             provisional: 0,
             labels: labels_of(&records),
             profile_reads: reads.load(Ordering::Relaxed),
+            mask_reports: flags,
         });
     };
     let _lock = CounterLock::take(counter)?;
@@ -298,7 +326,16 @@ pub fn run(o: &Options) -> Result<Summary, NameError> {
         counter,
         next: first,
     };
-    let (records, next) = assign(table, &public, &isolates, &load, &reads, Some(&p), o)?;
+    let (records, next) = assign(
+        table,
+        &public,
+        &isolates,
+        &mixed,
+        &load,
+        &reads,
+        Some(&p),
+        o,
+    )?;
     if next != first {
         write_counter(counter, next)?;
     }
@@ -308,6 +345,7 @@ pub fn run(o: &Options) -> Result<Summary, NameError> {
         provisional: next - first,
         labels: labels_of(&records),
         profile_reads: reads.load(Ordering::Relaxed),
+        mask_reports: flags,
     })
 }
 
@@ -360,15 +398,21 @@ fn private_label(
 /// isolate, in the order given, and the next counter value (the first one if
 /// no isolate took one, 0 without a counter).
 ///
+/// An isolate in `mixed` carries the flag `mixed` (issue 85). It is named as
+/// any other isolate: a private isolate never founds, and where it would, its
+/// label keeps its provisional part.
+///
 /// Memory (issue 71): the isolates are taken in blocks of `o.max_profiles - 1`
 /// (all of them without a limit). The profiles of a block are read, every
 /// public genome is read once, in windows, and compared with each of them,
 /// and the block is dropped. Then each isolate of the block is named from
 /// those distances and the site counts.
+#[allow(clippy::too_many_arguments)]
 fn assign(
     table: FounderTable,
     public: &[PublicGenome],
     isolates: &[Isolate],
+    mixed: &BTreeSet<String>,
     load: &crate::name::Loader<'_>,
     reads: &AtomicU64,
     provisional: Option<&Provisional>,
@@ -476,6 +520,7 @@ fn assign(
                 profile_hash: i.hash.clone(),
                 first_public_date: None,
                 read_platform: o.read_platform.map(str::to_string),
+                mixed: mixed.contains(&i.name),
                 mask: PRIVATE_MASK_STATEMENT.to_string(),
                 levels,
                 anchors_snapshot_id: snapshot_id.clone(),
