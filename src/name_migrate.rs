@@ -23,15 +23,19 @@
 //! Outputs: the v2 founder table (layout 2 when the numbers do not follow the
 //! row order), the v2 records, and the old-to-new label map of every genome
 //! whose numbers changed. The spec major in a label always changes from v1 to
-//! v2, so the map does not count it. The band calibration, the churn report
-//! and the release gate are issue 88.
+//! v2, so the map does not count it. With `--calibrate` the band is measured
+//! from the v1 records and the v2 profiles ([`calibrate`], record 0014 step 6)
+//! instead of read; with `--churn` the report of kept and moved numbers per
+//! level and the release gate are written ([`Churn`], record 0014 step 7;
+//! issue 88).
 
 use crate::name::{
     name_entries, name_migrated, par_map, read_founder_table, spec_major, write_atomic,
     write_founder_table, write_records, Entry, FounderTable, Loader, NameError, PairFn, Record,
     Resources, Run, SnapshotGenome, State, LADDER,
 };
-use crate::name_records::{json_string, read_json_lines, read_public_records_as};
+use crate::name_records::{json_list, json_string, read_json_lines, read_public_records_as};
+use crate::recomb::{filtered_distance, FilterParams};
 use std::collections::HashMap;
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
@@ -40,6 +44,8 @@ const BAND_MAGIC: &str = "#cast_band\t1";
 const BAND_HEADER: &str = "t\th_t\tpairs\tpercentile";
 const MAP_MAGIC: &str = "#cast_label_map\t1";
 const MAP_HEADER: &str = "accession\told_label\tnew_label";
+const CHURN_MAGIC: &str = "#cast_churn\t1";
+const CHURN_HEADER: &str = "level\tkept\tmoved\tfraction";
 
 /// The migrations this build can run: (v1, v2) spec versions. A released
 /// build knows none yet: there is no earlier spec major version. Test builds
@@ -122,11 +128,207 @@ pub fn read_band(path: &Path) -> Result<Band, NameError> {
     Ok(Band { h })
 }
 
+/// A band measured from the change in filtered d between v1 and v2 (record 0014
+/// step 6), with the number of pairs behind each level.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Calibration {
+    pub band: Band,
+    /// Pairs of a genome and its founder behind each h_t.
+    pub pairs: [usize; 8],
+}
+
+/// The percentile of the band, in percent (record 0014 step 6).
+pub const BAND_PERCENTILE: usize = 99;
+
+/// The smallest h_t that the band takes (record 0014 step 6: at least 1 SNP).
+pub const BAND_FLOOR: u64 = 1;
+
+/// The nearest-rank percentile of `changes` (sorted in place): the smallest
+/// value that at least `percentile` percent of the values do not exceed. `None`
+/// for no value. Whole numbers only, so the result does not depend on a
+/// floating-point rule.
+fn nearest_rank(changes: &mut [u64], percentile: usize) -> Option<u64> {
+    if changes.is_empty() {
+        return None;
+    }
+    changes.sort_unstable();
+    let rank = (percentile * changes.len()).div_ceil(100).max(1);
+    Some(changes[rank - 1])
+}
+
+/// Measure the band h_t of every level (record 0014 step 6).
+///
+/// The pairs of a level are the genome and its v1 founder at that level, for
+/// every genome that is not the founder itself, whose v1 filtered d is above
+/// t/2 (all pairs at t0): only a pair near t can cross t + h_t, and many close
+/// pairs would make the band too narrow. For each pair the change is the
+/// absolute difference between the v1 filtered d (from the v1 record) and the
+/// v2 filtered d (from the two v2 profiles). h_t is the 99th percentile of the
+/// changes (nearest rank), and at least [`BAND_FLOOR`] SNP; a level with no
+/// pair has h_t = [`BAND_FLOOR`]. The result does not depend on the order of
+/// the genomes or the threads. A profile of another spec version than `to` is
+/// refused.
+pub fn calibrate(
+    genomes: &[OldGenome],
+    to: &str,
+    load: &Loader<'_>,
+    res: Resources,
+) -> Result<Calibration, NameError> {
+    res.check()?;
+    let params = FilterParams::default();
+    let mut changes: Vec<Vec<u64>> = vec![Vec::new(); LADDER.len()];
+    // A genome and one founder at a time are held: two profiles for each
+    // thread.
+    let at_once = (res.threads.max(1)).min(res.max_profiles.map_or(usize::MAX, |m| (m / 2).max(1)));
+    let load_v2 = |acc: &str| -> Result<crate::profile::Profile, NameError> {
+        let p = load(acc)?;
+        if p.spec_version() != to {
+            return Err(NameError::SpecVersion {
+                what: format!("profile of {acc} (migrate reads only v2 profiles)"),
+                found: p.spec_version().to_string(),
+                expected: to.to_string(),
+            });
+        }
+        Ok(p)
+    };
+    let work: Vec<&OldGenome> = genomes
+        .iter()
+        .filter(|g| pairs_of(g).next().is_some())
+        .collect();
+    for group in work.chunks(at_once) {
+        let got = par_map(
+            group,
+            res.threads,
+            |g| -> Result<Vec<(usize, u64)>, NameError> {
+                let p = load_v2(&g.genome.accession)?;
+                let mut out = Vec::new();
+                // Founders repeat from one level to the next: compare each once.
+                let mut last: Option<(&str, u64)> = None;
+                for (level, founder, d1) in pairs_of(g) {
+                    let d2 = match last {
+                        Some((f, d2)) if f == founder => d2,
+                        _ => {
+                            let q = load_v2(founder)?;
+                            let c = filtered_distance(&p, &q, &params).map_err(|e| {
+                                merr(format!("{} and {founder}: {e}", g.genome.accession))
+                            })?;
+                            c.filtered.d
+                        }
+                    };
+                    last = Some((founder, d2));
+                    out.push((level, d1.abs_diff(d2)));
+                }
+                Ok(out)
+            },
+        );
+        for r in got {
+            for (level, change) in r? {
+                changes[level].push(change);
+            }
+        }
+    }
+    let mut h = [BAND_FLOOR; 8];
+    let mut pairs = [0usize; 8];
+    for (level, c) in changes.iter_mut().enumerate() {
+        pairs[level] = c.len();
+        if let Some(v) = nearest_rank(c, BAND_PERCENTILE) {
+            h[level] = v.max(BAND_FLOOR);
+        }
+    }
+    for (level, &t) in LADDER.iter().enumerate() {
+        if t.checked_add(h[level]).is_none() {
+            return Err(merr(format!("h_t at t{t} is too large")));
+        }
+    }
+    Ok(Calibration {
+        band: Band { h },
+        pairs,
+    })
+}
+
+/// The pairs that count for the band of one genome: (level index, founder,
+/// v1 filtered d), where the genome is not its own founder and its v1 d is
+/// above t/2 (any d at t0).
+fn pairs_of(g: &OldGenome) -> impl Iterator<Item = (usize, &str, u64)> {
+    LADDER.iter().enumerate().filter_map(move |(level, &t)| {
+        let founder = g.genome.founders[level].as_str();
+        let d1 = g.v1_d[level]?;
+        let counts = !founder.is_empty() && founder != g.genome.accession && (t == 0 || 2 * d1 > t);
+        counts.then_some((level, founder, d1))
+    })
+}
+
+/// The band file of a calibration: the format of [`read_band`], with the
+/// number of pairs and the percentile of each level (`NA` where no pair).
+pub fn band_text(c: &Calibration) -> String {
+    let mut s = String::new();
+    writeln!(s, "{BAND_MAGIC}").unwrap();
+    writeln!(s, "{BAND_HEADER}").unwrap();
+    for (level, &t) in LADDER.iter().enumerate() {
+        let (pairs, pct) = if c.pairs[level] == 0 {
+            ("0".to_string(), "NA".to_string())
+        } else {
+            (c.pairs[level].to_string(), BAND_PERCENTILE.to_string())
+        };
+        writeln!(s, "{t}\t{}\t{pairs}\t{pct}", c.band.h[level]).unwrap();
+    }
+    s
+}
+
+/// The churn report: one row per level (kept, moved, fraction moved), the row
+/// of t250 to t5 (each genome once), then the gate line. The gate line is
+/// `gate<TAB>pass`, or `gate<TAB>fail<TAB><fraction>` (record 0014 step 7).
+pub fn churn_text(m: &Migrated) -> String {
+    let c = &m.churn;
+    let frac = |moved: usize, kept: usize| -> String {
+        let n = moved + kept;
+        if n == 0 {
+            "NA".to_string()
+        } else {
+            format!("{:.6}", moved as f64 / n as f64)
+        }
+    };
+    let mut s = String::new();
+    writeln!(s, "{CHURN_MAGIC}").unwrap();
+    writeln!(s, "#from\t{}", m.from_version).unwrap();
+    writeln!(s, "#to\t{}", m.table.spec_version).unwrap();
+    writeln!(s, "{CHURN_HEADER}").unwrap();
+    for (level, &t) in LADDER.iter().enumerate() {
+        writeln!(
+            s,
+            "t{t}\t{}\t{}\t{}",
+            c.kept[level],
+            c.moved[level],
+            frac(c.moved[level], c.kept[level])
+        )
+        .unwrap();
+    }
+    writeln!(
+        s,
+        "t250_to_t5\t{}\t{}\t{}",
+        c.any_kept,
+        c.any_moved,
+        frac(c.any_moved, c.any_kept)
+    )
+    .unwrap();
+    if c.gate_passes() {
+        writeln!(s, "gate\tpass").unwrap();
+    } else {
+        writeln!(s, "gate\tfail\t{}", frac(c.any_moved, c.any_kept)).unwrap();
+    }
+    s
+}
+
 /// One genome of the v1 records, with what the migration needs.
 #[derive(Debug, Clone)]
 pub struct OldGenome {
     pub genome: crate::name::PublicGenome,
     pub read_platform: String,
+    /// The filtered d of the v1 record to the founder at each level of
+    /// [`LADDER`]; `None` where the record has no founder (a genome flagged
+    /// `mixed`, below its cut). A founder's own row at a level it founds has
+    /// d 0 to itself.
+    pub v1_d: [Option<u64>; 8],
 }
 
 /// One row of the label map: a genome whose numbers changed.
@@ -149,6 +351,45 @@ pub struct Migrated {
     /// The band used, written into the map (record 0014: the band is
     /// published with the release).
     pub band: Band,
+    /// Which labels moved, per level and from t250 to t5 (issue 88).
+    pub churn: Churn,
+}
+
+/// The release gate of record 0014 step 7: the most label churn, from t250
+/// down to t5, that a spec version may have without a justification, as a
+/// percentage of the eligible genomes.
+pub const GATE_PERCENT: u64 = 1;
+
+/// Label churn of a migration (issue 88). A genome is eligible at a level when
+/// its v1 record has a founder there (a genome flagged `mixed` has none below
+/// its cut). At a level it is kept when its number there is the same in v2 and
+/// moved when not; the number is the one of the table, so it counts the levels
+/// t250 and t100, which a label does not show. `any_*` counts each genome once:
+/// moved when its number changed at any level from t250 to t5.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Churn {
+    pub kept: [usize; 8],
+    pub moved: [usize; 8],
+    pub any_kept: usize,
+    pub any_moved: usize,
+}
+
+impl Churn {
+    /// Eligible genomes for the gate: those with a label down to t5.
+    pub fn eligible(&self) -> usize {
+        self.any_kept + self.any_moved
+    }
+    /// The release gate passes when the genomes moved from t250 to t5 are at
+    /// most [`GATE_PERCENT`] of the eligible genomes (record 0014 step 7).
+    pub fn gate_passes(&self) -> bool {
+        gate_passes(self.any_moved, self.eligible())
+    }
+}
+
+/// `moved` of `eligible` genomes is at most [`GATE_PERCENT`]: whole numbers,
+/// so the edge is exact.
+pub fn gate_passes(moved: usize, eligible: usize) -> bool {
+    (moved as u128) * 100 <= (eligible as u128) * GATE_PERCENT as u128
 }
 
 /// The v2 spec version that this build migrates `from` to, or a refusal.
@@ -322,13 +563,62 @@ pub fn migrate(
             });
         }
     }
+    let churn = churn_of(&old_state.rows, &new_table.rows, &genomes, &records);
     Ok(Migrated {
         table: new_table,
         records,
         map,
         from_version: from,
         band: *band,
+        churn,
     })
+}
+
+/// Count kept and moved numbers per level (see [`Churn`]). `old` and `new`
+/// are the founder rows of the two versions; `genomes` and `records` are in
+/// the v1 order key.
+fn churn_of(
+    old: &[crate::name::FounderRow],
+    new: &[crate::name::FounderRow],
+    genomes: &[OldGenome],
+    records: &[Record],
+) -> Churn {
+    let old_rows: HashMap<&str, &crate::name::FounderRow> =
+        old.iter().map(|r| (r.accession.as_str(), r)).collect();
+    let new_rows: HashMap<&str, &crate::name::FounderRow> =
+        new.iter().map(|r| (r.accession.as_str(), r)).collect();
+    let t5 = LADDER.iter().position(|&t| t == 5).unwrap();
+    let mut c = Churn::default();
+    for (g, r) in genomes.iter().zip(records) {
+        let mut moved_any = false;
+        for level in 0..LADDER.len() {
+            let (Some(o), Some(n)) = (
+                old_rows.get(g.genome.founders[level].as_str()),
+                r.levels
+                    .get(level)
+                    .and_then(|l| new_rows.get(l.founder.as_str())),
+            ) else {
+                continue;
+            };
+            if o.numbers[level] == n.numbers[level] {
+                c.kept[level] += 1;
+            } else {
+                c.moved[level] += 1;
+                if level <= t5 {
+                    moved_any = true;
+                }
+            }
+        }
+        // Eligible for the gate: a label down to t5 in v1.
+        if !g.genome.founders[t5].is_empty() {
+            if moved_any {
+                c.any_moved += 1;
+            } else {
+                c.any_kept += 1;
+            }
+        }
+    }
+    c
 }
 
 /// Read the v1 founder table and every v1 record: the table must be of a spec
@@ -346,6 +636,7 @@ pub fn read_old(
     let genomes = read_public_records_as(records, &t, &t.spec_version)?;
     // The read platform of each record, for the v2 record.
     let mut platform: HashMap<String, String> = HashMap::new();
+    let mut v1_d: HashMap<String, [Option<u64>; 8]> = HashMap::new();
     for path in records {
         read_json_lines(path, |line, v| {
             let bad = |reason: String| NameError::Format {
@@ -355,7 +646,17 @@ pub fn read_old(
             };
             let acc = json_string(&v, "accession").map_err(bad)?;
             let p = json_string(&v, "read_platform").map_err(bad)?;
-            platform.insert(acc, p);
+            // The filtered d to the founder at each level (null below the cut
+            // of a genome flagged `mixed`).
+            let mut d: [Option<u64>; 8] = Default::default();
+            for (slot, l) in d.iter_mut().zip(json_list(&v, "levels").map_err(bad)?) {
+                *slot = match l.get("d_filtered") {
+                    Some(crate::name_records::Json::Null) => None,
+                    _ => Some(crate::name_records::json_u64(l, "d_filtered").map_err(bad)?),
+                };
+            }
+            platform.insert(acc.clone(), p);
+            v1_d.insert(acc, d);
             Ok(())
         })?;
     }
@@ -366,9 +667,14 @@ pub fn read_old(
                 .get(&g.accession)
                 .cloned()
                 .ok_or_else(|| merr(format!("{}: the record has no read_platform", g.accession)))?;
+            let v1_d = v1_d
+                .get(&g.accession)
+                .copied()
+                .ok_or_else(|| merr(format!("{}: the record has no levels", g.accession)))?;
             Ok(OldGenome {
                 genome: g,
                 read_platform,
+                v1_d,
             })
         })
         .collect::<Result<_, NameError>>()?;
@@ -391,13 +697,26 @@ pub fn map_text(m: &Migrated) -> String {
     s
 }
 
+/// Where the band comes from.
+#[derive(Debug, Clone, Copy)]
+pub enum BandSource<'a> {
+    /// A band file (see [`read_band`]).
+    File(&'a Path),
+    /// Measured from the data ([`calibrate`]); written to `band_out` if given.
+    Calibrate,
+}
+
 /// What `cast name migrate` needs.
 pub struct Options<'a> {
     pub old_table: &'a Path,
     pub old_records: &'a [PathBuf],
     /// Folder of v2 profiles, `<accession>.castp`.
     pub profiles: &'a Path,
-    pub band: &'a Path,
+    pub band: BandSource<'a>,
+    /// Output (with [`BandSource::Calibrate`]): the measured band, as a band file.
+    pub band_out: Option<&'a Path>,
+    /// Output: the churn report and the release gate (issue 88).
+    pub churn: Option<&'a Path>,
     pub out_table: &'a Path,
     pub out_records: &'a Path,
     pub map: &'a Path,
@@ -410,7 +729,15 @@ pub struct Options<'a> {
 /// not at all, but the three are not one atomic set: if a later write fails,
 /// the earlier outputs stay, and the run must be repeated.
 pub fn run(o: &Options) -> Result<Migrated, NameError> {
-    let band = read_band(o.band)?;
+    let given = match o.band {
+        BandSource::File(p) => Some(read_band(p)?),
+        BandSource::Calibrate => None,
+    };
+    if o.band_out.is_some() && given.is_some() {
+        return Err(merr(
+            "--band-out needs --calibrate: a given band is not measured",
+        ));
+    }
     let (table, genomes, to) = read_old(o.old_table, o.old_records)?;
     for g in &genomes {
         let p = o.profiles.join(format!("{}.castp", g.genome.accession));
@@ -422,8 +749,10 @@ pub fn run(o: &Options) -> Result<Migrated, NameError> {
             )));
         }
     }
-    let outputs = [o.out_table, o.out_records, o.map];
-    for out in outputs {
+    let mut outputs = vec![o.out_table, o.out_records, o.map];
+    outputs.extend(o.band_out);
+    outputs.extend(o.churn);
+    for &out in &outputs {
         let dir = out.parent().filter(|d| !d.as_os_str().is_empty());
         if dir.is_some_and(|d| !d.is_dir()) {
             return Err(NameError::OutputFolder {
@@ -439,7 +768,10 @@ pub fn run(o: &Options) -> Result<Migrated, NameError> {
     };
     let inputs: Vec<&Path> = std::iter::once(o.old_table)
         .chain(o.old_records.iter().map(PathBuf::as_path))
-        .chain([o.band])
+        .chain(match o.band {
+            BandSource::File(p) => Some(p),
+            BandSource::Calibrate => None,
+        })
         .collect();
     for (i, out) in outputs.iter().enumerate() {
         if let Some(inp) = inputs.iter().find(|p| same(p, out)) {
@@ -463,9 +795,117 @@ pub fn run(o: &Options) -> Result<Migrated, NameError> {
             },
         )
     };
+    let (band, calibration) = match given {
+        Some(b) => (b, None),
+        None => {
+            let c = calibrate(&genomes, to, &load, o.res)?;
+            (c.band, Some(c))
+        }
+    };
     let m = migrate(table, genomes, to, &band, &load, o.res)?;
+    if o.churn.is_some() && m.churn.eligible() == 0 {
+        return Err(merr(
+            "no genome has a label down to t5: the release gate cannot be checked",
+        ));
+    }
+    // The gate fails or passes after every output is written (issue 88).
     write_records(o.out_records, &m.records)?;
     write_atomic(o.map, map_text(&m).as_bytes())?;
+    if let (Some(path), Some(c)) = (o.band_out, &calibration) {
+        write_atomic(path, band_text(c).as_bytes())?;
+    }
+    if let Some(path) = o.churn {
+        write_atomic(path, churn_text(&m).as_bytes())?;
+    }
     write_founder_table(o.out_table, &m.table)?;
     Ok(m)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The gate edge is exact: 1 moved of 100 passes, 2 of 100 fails; 1 of 99
+    /// fails (1.01%); no moved passes.
+    #[test]
+    fn gate_edge_is_exact() {
+        assert!(gate_passes(1, 100));
+        assert!(!gate_passes(2, 100));
+        assert!(!gate_passes(1, 99));
+        assert!(gate_passes(0, 1));
+        assert!(gate_passes(10, 1000));
+        assert!(!gate_passes(11, 1000));
+    }
+
+    /// Nearest rank: the smallest value that 99% of the values do not exceed.
+    #[test]
+    fn nearest_rank_by_hand() {
+        let mut v: Vec<u64> = (1..=100).collect();
+        v.reverse();
+        assert_eq!(nearest_rank(&mut v, 99), Some(99));
+        let mut v: Vec<u64> = (1..=101).collect();
+        assert_eq!(nearest_rank(&mut v, 99), Some(100));
+        // 3 values: rank ceil(2.97) = 3, the largest.
+        let mut v = vec![3, 0, 3];
+        assert_eq!(nearest_rank(&mut v, 99), Some(3));
+        let mut one = vec![7];
+        assert_eq!(nearest_rank(&mut one, 99), Some(7));
+        assert_eq!(nearest_rank(&mut [], 99), None);
+    }
+
+    fn genome(acc: &str, founders: [&str; 8], d: [Option<u64>; 8]) -> OldGenome {
+        OldGenome {
+            genome: crate::name::PublicGenome {
+                accession: acc.to_string(),
+                profile_hash: String::new(),
+                snapshot_id: String::new(),
+                first_public_date: String::new(),
+                founders: founders.map(str::to_string),
+                mixed: false,
+            },
+            read_platform: String::new(),
+            v1_d: d,
+        }
+    }
+
+    /// Which pairs count (record 0014 step 6): v1 d strictly above t/2; any d at
+    /// t0; never a genome with itself; none where the record has no founder.
+    #[test]
+    fn pairs_count_by_the_half_rule() {
+        // Levels 250, 100, 50, 25, 10, 5, 2, 0, with t/2 = 125, 50, 25, 12.5, 5,
+        // 2.5, 1, 0. d 100 at t250 and 25 at t50 and 12 at t25 do not count (not
+        // above 125, 25, 12.5); d 100 at t100 counts (above 50); d 6 at t10
+        // counts (above 5); d 3 at t5 counts (above 2.5); d 1 at t2 does not
+        // (not above 1); any d at t0 counts.
+        let f = ["F"; 8];
+        let g = genome(
+            "G",
+            f,
+            [
+                Some(100),
+                Some(100),
+                Some(25),
+                Some(12),
+                Some(6),
+                Some(3),
+                Some(1),
+                Some(0),
+            ],
+        );
+        let got: Vec<(usize, u64)> = pairs_of(&g).map(|(l, _, d)| (l, d)).collect();
+        assert_eq!(got, vec![(1, 100), (4, 6), (5, 3), (7, 0)]);
+        // Its own founder at a level: no pair.
+        let own = genome("F", f, [Some(0); 8]);
+        assert_eq!(pairs_of(&own).count(), 0);
+        // A genome flagged mixed has no founder below its cut.
+        let cut = genome(
+            "G",
+            ["F", "F", "", "", "", "", "", ""],
+            [Some(900), Some(900), None, None, None, None, None, None],
+        );
+        assert_eq!(
+            pairs_of(&cut).map(|(l, _, _)| l).collect::<Vec<_>>(),
+            vec![0, 1]
+        );
+    }
 }

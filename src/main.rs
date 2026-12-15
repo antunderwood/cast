@@ -443,8 +443,31 @@ enum NameCommand {
         #[arg(long)]
         profiles: PathBuf,
         /// Band file: h_t in SNPs at each level (record 0014 step 6).
+        #[arg(
+            long,
+            required_unless_present = "calibrate",
+            conflicts_with = "calibrate"
+        )]
+        band: Option<PathBuf>,
+        /// Measure the band from the data instead of reading it: h_t at each
+        /// level is the 99th percentile (nearest rank), at least 1 SNP, of the
+        /// change in filtered d from v1 (the records) to v2 (the profiles) over
+        /// the pairs of a genome and its v1 founder at that level whose v1 d
+        /// is above t/2 (any d at t0), founders excluded (record 0014 step 6).
         #[arg(long)]
-        band: PathBuf,
+        calibrate: bool,
+        /// Output (with --calibrate): the measured band, as a band file with
+        /// the number of pairs behind each level, to publish with the release.
+        #[arg(long, requires = "calibrate")]
+        band_out: Option<PathBuf>,
+        /// Output: the churn report and the release gate (record 0014 step 7).
+        /// One row per level (kept, moved, fraction moved), a row for t250 to
+        /// t5 (each genome once), then `gate<TAB>pass` or `gate<TAB>fail<TAB>
+        /// <fraction>`. The gate fails when more than 1% of the genomes with a
+        /// label down to t5 moved; then cast exits with code 3, after every
+        /// output is written.
+        #[arg(long)]
+        churn: Option<PathBuf>,
         /// Output: v2 founder table.
         #[arg(long)]
         out_table: PathBuf,
@@ -881,6 +904,9 @@ fn run() -> Result<()> {
             old_records,
             profiles,
             band,
+            calibrate,
+            band_out,
+            churn,
             out_table,
             out_records,
             map,
@@ -891,7 +917,12 @@ fn run() -> Result<()> {
                 old_table: &old_table,
                 old_records: &old_records,
                 profiles: &profiles,
-                band: &band,
+                band: match (&band, calibrate) {
+                    (Some(b), false) => cast::name_migrate::BandSource::File(b),
+                    _ => cast::name_migrate::BandSource::Calibrate,
+                },
+                band_out: band_out.as_deref(),
+                churn: churn.as_deref(),
                 out_table: &out_table,
                 out_records: &out_records,
                 map: &map,
@@ -905,6 +936,23 @@ fn run() -> Result<()> {
             writeln!(out, "genomes\t{}", m.records.len())?;
             writeln!(out, "founders\t{}", m.table.rows.len())?;
             writeln!(out, "labels_changed\t{}", m.map.len())?;
+            if churn.is_some() {
+                let pass = m.churn.gate_passes();
+                writeln!(
+                    out,
+                    "gate\t{}\t{}/{}",
+                    if pass { "pass" } else { "fail" },
+                    m.churn.any_moved,
+                    m.churn.eligible()
+                )?;
+                if !pass {
+                    // Every output is written: exit 3 tells a script that the
+                    // release gate failed (issue 88).
+                    out.flush()?;
+                    drop(out);
+                    std::process::exit(3);
+                }
+            }
         }
         Command::Name(NameCommand::Query {
             table,
