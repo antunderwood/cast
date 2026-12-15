@@ -308,18 +308,28 @@ pub const MASK_REPORT_SUFFIX: &str = ".mask.tsv";
 
 /// The mixture limit of a species, in mixed positions per Mb of tested
 /// positions (record 0017): fixed by the spec version, per species code. A
-/// genome above it is flagged `mixed`. `None`: not yet set (no calibration
-/// yet), so no genome of that species can be flagged. Today it is unset for
-/// every real species. The test species `TST` has a limit only in builds with
-/// the feature `test-limits`, which only the tests switch on (spec issue 81
-/// section 4), so no released binary flags anything.
+/// genome above it, or with low read support ([`crate::mask::low_read_support`]),
+/// is flagged `mixed`. `None`: not yet set (no calibration yet), so no genome
+/// of that species can be flagged and `--mask-reports` is refused.
+///
+/// `SAL`: 75, from 771 S. Enteritidis genomes and known-truth mixtures
+/// (issue 84, analysis/mixture_calibration; Ant, 2026-12-15). Record 0017
+/// also holds provisional limits for M. tuberculosis (100), K. pneumoniae
+/// (100) and S. pneumoniae (300); they take effect with the species codes,
+/// which need a new spec version (SPEC 7.5). The test species `TST` has a
+/// limit only in builds with the feature `test-limits`, which only the tests
+/// switch on (spec issue 81 section 4).
 pub fn mixture_limit_per_mb(species: &str) -> Option<f64> {
     match species {
+        "SAL" => Some(SAL_MIXTURE_LIMIT_PER_MB),
         #[cfg(feature = "test-limits")]
         "TST" => Some(TEST_MIXTURE_LIMIT_PER_MB),
         _ => None,
     }
 }
+
+/// The mixture limit of `SAL` (record 0017, issue 84).
+pub const SAL_MIXTURE_LIMIT_PER_MB: f64 = 75.0;
 
 /// The test-only mixture limit of `TST` (feature `test-limits`).
 #[cfg(feature = "test-limits")]
@@ -345,9 +355,10 @@ pub struct MaskFlags {
 /// The genomes among `accessions` that are flagged `mixed` by their mask
 /// report, written by `cast mask` (record 0017, issue 85). The report of a
 /// genome is `<dir>/<accession>.mask.tsv`. The flag is made again here from
-/// the report's mixed positions and tested positions and the limit of the
+/// the report's bases, mixed positions and tested positions and the limit of the
 /// species fixed by the spec version ([`mixture_limit_per_mb`]), with the rule
-/// of `cast mask`: mixed x 1,000,000 > limit x tested. The report's own
+/// of `cast mask`: low read support (tested x 2 < bases), or mixed x
+/// 1,000,000 > limit x tested. The report's own
 /// `flag` and `mixture_limit` columns are not used. The other `*.mask.tsv`
 /// files of the folder are listed in [`MaskFlags::unmatched`], so that a
 /// caller can warn about a misnamed report.
@@ -478,12 +489,16 @@ fn read_mask_counts(path: &Path) -> Result<(crate::mask::MaskCounts, String), Na
             .ok_or_else(|| bad(3, format!("{name} must be a whole number, not {v:?}")))
     };
     let counts = crate::mask::MaskCounts {
+        bases: count("bases")?,
         mixed: count("mixed_positions")?,
         tested: count("positions_tested")?,
         ..Default::default()
     };
     if counts.mixed > counts.tested {
         return Err(bad(3, "mixed_positions is above positions_tested".into()));
+    }
+    if counts.tested > counts.bases {
+        return Err(bad(3, "positions_tested is above bases".into()));
     }
     Ok((counts, value("flag").to_string()))
 }
@@ -671,6 +686,20 @@ fn string(b: &[u8], at: &mut usize) -> Result<String, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn mixture_limits_are_pinned_per_species() {
+        // Record 0017, issue 84 (Ant, 2026-12-15).
+        assert_eq!(mixture_limit_per_mb("SAL"), Some(75.0));
+        // A code with no limit, and one that is not a code: no limit.
+        assert_eq!(mixture_limit_per_mb("MTB"), None);
+        assert_eq!(mixture_limit_per_mb(""), None);
+        let dir = std::env::temp_dir();
+        match read_mask_flags(&dir, "MTB", ["X.1"]) {
+            Err(NameError::NoMixtureLimit(s)) => assert_eq!(s, "MTB"),
+            other => panic!("expected NoMixtureLimit, got {other:?}"),
+        }
+    }
 
     #[test]
     fn json_reads_what_cast_writes() {

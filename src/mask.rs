@@ -435,15 +435,19 @@ pub struct Options<'a> {
 #[derive(Debug, Clone)]
 pub struct Summary {
     pub counts: MaskCounts,
-    /// `mixed` when mixed positions per Mb are above the limit, else empty.
+    /// `mixed` when mixed positions per Mb are above the limit, or the read
+    /// support is low ([`low_read_support`]); else empty.
     pub flag: &'static str,
 }
 
-/// The flag for these counts: `mixed` when mixed positions per Mb are above the
-/// limit (mixed x 1,000,000 > limit x tested, on the unrounded values). No limit,
-/// or no tested position: no flag.
+/// The flag for these counts, given a limit: `mixed` when the read support is
+/// low ([`low_read_support`]: tested x 2 < bases, so also a genome with no
+/// tested position), or when mixed positions per Mb are above the limit
+/// (mixed x 1,000,000 > limit x tested, on the unrounded values). No limit: no
+/// flag.
 pub fn flag(counts: &MaskCounts, limit_per_mb: Option<f64>) -> &'static str {
     match limit_per_mb {
+        Some(_) if low_read_support(counts) => "mixed",
         Some(limit)
             if counts.tested > 0
                 && counts.mixed as f64 * 1_000_000.0 > limit * counts.tested as f64 =>
@@ -452,6 +456,16 @@ pub fn flag(counts: &MaskCounts, limit_per_mb: Option<f64>) -> &'static str {
         }
         _ => "",
     }
+}
+
+/// Low read support (record 0017, issue 84): fewer than half of the
+/// assembly's bases are tested positions. A count of mixed positions from
+/// such a small, depth-biased part of the genome does not rule a mixture out
+/// (on real reads, 5 of 906 genomes; they held the top TB and pneumococcus
+/// counts), so the genome is flagged `mixed` like one over the limit.
+/// Whole numbers only: tested x 2 < bases.
+pub fn low_read_support(counts: &MaskCounts) -> bool {
+    counts.tested.saturating_mul(2) < counts.bases
 }
 
 /// Refuse an output path that is an input or the other output.
@@ -724,6 +738,34 @@ mod tests {
         assert_eq!(flag(&c, Some(250_000.0)), "");
         assert_eq!(flag(&c, Some(249_999.0)), "mixed");
         assert_eq!(flag(&MaskCounts::default(), Some(0.0)), "");
+    }
+
+    #[test]
+    fn low_read_support_is_flagged_mixed() {
+        // 4 of 8 bases tested: half, not fewer than half.
+        let half = MaskCounts {
+            bases: 8,
+            tested: 4,
+            ..Default::default()
+        };
+        assert!(!low_read_support(&half));
+        assert_eq!(flag(&half, Some(1_000_000.0)), "");
+        // 3 of 7: fewer than half, flagged with no mixed position.
+        let low = MaskCounts {
+            bases: 7,
+            tested: 3,
+            ..Default::default()
+        };
+        assert!(low_read_support(&low));
+        assert_eq!(flag(&low, Some(1_000_000.0)), "mixed");
+        // No limit (a species not yet calibrated): no flag at all.
+        assert_eq!(flag(&low, None), "");
+        // Nothing tested in a genome with bases: flagged.
+        let none = MaskCounts {
+            bases: 10,
+            ..Default::default()
+        };
+        assert_eq!(flag(&none, Some(0.0)), "mixed");
     }
 
     /// One read: (kind 0 = assembly base, 1 = other base, 2 = deletion '*',

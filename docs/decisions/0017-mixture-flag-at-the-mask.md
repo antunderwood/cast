@@ -1,6 +1,6 @@
 # 0017. Flag a mixed culture at the read mask; a flagged genome does not found or bridge, and keeps a label
 
-- Status: accepted (Ant, 2026-12-14); the mixture limit is open until the calibration ticket
+- Status: accepted (Ant, 2026-12-14); limits and the low read support rule accepted (Ant, 2026-12-15, issue 84)
 - Date: 2026-12-14
 - Deciders: Ant
 - Kind: scientific
@@ -58,6 +58,43 @@ merged view and the outbreak query list it, but never join two clusters through 
 The mixture limit is set per species by a calibration study and fixed by the spec
 version. Until then, the count is reported and no genome is flagged.
 
+### Limits and low read support (Ant, 2026-12-15, issue 84)
+
+The calibration is in `analysis/mixture_calibration` (README, tables and commands):
+906 public genomes masked with their own reads, and 144 known-truth read mixtures
+of 8 parent pairs (one close and one far pair per species) at minor shares 0.05 to
+0.50 and depths 30x to 120x.
+
+- Counting window: keep 20% to 80% (rule 7). Every far mix (481 to 617 SNPs apart)
+  that came within 10 SNPs of its minor strain had at least 110 (TB) to 827
+  (pneumococcus) mixed positions per Mb with this window. A 10% to 90% window also
+  counts mixes with a 10% minor strain, but these stay 248 SNPs or more from the
+  minor strain, so they cannot make a false link.
+- Limits, mixed positions per Mb of tested positions:
+
+  | Species | Code | Limit | Real genomes over limit | Status |
+  | --- | --- | --- | --- | --- |
+  | *Salmonella enterica* | `SAL` | 75 | 2 of 770 (S. Enteritidis) | in force |
+  | *M. tuberculosis* | none yet | 100 | 2 of 43 | provisional |
+  | *K. pneumoniae* | none yet | 100 | 0 of 31 | provisional |
+  | *S. pneumoniae* | none yet | 300 | 0 of 57 | provisional |
+
+  The provisional limits take effect with the species codes, which need a new spec
+  version (SPEC 7.5). They rest on 31 to 58 genomes and one pair of each kind. The
+  `SAL` limit comes from S. Enteritidis only; other serovars are not measured.
+  The TB margin is small: the lowest count of a far mix within 10 SNPs of its minor
+  strain was 110.
+- Low read support: a genome with fewer than half of its assembly bases tested
+  (`positions_tested x 2 < bases`) is flagged `mixed`, with or without mixed
+  positions, when its species has a limit. On real reads, 5 of 906 genomes had low
+  read support, and 3 of them had the highest count of their species (TB 479.9 and
+  183.2, pneumococcus 795.8 per Mb). `cast name` reads `bases` from the report for
+  this rule.
+- Close mixes are not caught (SPEC 7.9): strains 3 to 33 SNPs apart were never
+  counted above a clean genome, yet the mix reached 0 to 2 SNPs from both strains.
+  A follow-up issue asks for bridges held by one genome to be marked for
+  confirmation from reads.
+
 ### How `cast name` gets the flag (Ant, 2026-12-14, issue 85)
 
 - `cast name build` and `cast name assign` take `--mask-reports DIR`. The report of a
@@ -72,8 +109,8 @@ version. Until then, the count is reported and no genome is flagged.
   warning, and uses its own flag. Thus two labs that use the same spec version give
   the same flag to the same report, whatever `--mixture-limit` they gave to
   `cast mask`.
-- No real species has a limit yet. With `--mask-reports`, `cast name` refuses a
-  species that has no limit. Thus no released binary flags a genome. The test
+- With `--mask-reports`, `cast name` refuses a species that has no limit (see
+  the limits below; `SAL` has one from 2026-12-15). The test
   species `TST` has a limit (1,000 mixed positions per Mb tested) only in a test
   build (the cargo feature `test-limits`), as spec issue 81 section 4 asks.
 - With `--mask-reports`, every new genome of the run must have a report. If one or
@@ -98,5 +135,6 @@ version. Until then, the count is reported and no genome is flagged.
   is usually neither masked nor counted: the assembly base is then usually the base
   of the major strain.
 - Until a species has a calibrated limit, `--mask-reports` cannot be used for it.
+- A mixed culture of two close strains is not flagged and can still bridge (SPEC 7.9).
 - Tests: a hand-written pileup with a known count; a hand-built 50:50 mixed genome
   that founds nothing and bridges nothing; byte-identical labels of every other genome.

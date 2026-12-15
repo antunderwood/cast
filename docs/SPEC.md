@@ -311,11 +311,20 @@ enter `d`. Validation study 3 reviews this rule.
 The mask step also counts **mixed positions** (record 0017): positions with at
 least 20 reads of base quality 20 or more, where 20% to 80% of those reads do not
 carry the assembly base. A genome is flagged `mixed` if its mixed positions per Mb
-of tested positions are above the **mixture limit** of its species. The flag is
-made from the counts of the mask report and the limit; the limit is fixed for each
-species by the spec version. In this version no species has a limit, so no genome
-is flagged. A flagged genome is not eligible to found (7.3), but it is still named
-and has a record (7.4). The flag goes in its record, also for a private isolate.
+of tested positions are above the **mixture limit** of its species, or if fewer than
+half of its assembly bases are tested positions (**low read support**: a count from a
+small part of the genome does not rule a mixture out). The flag is made from the
+counts of the mask report and the limit; the limit is fixed for each species by the
+spec version (record 0017, issue 84):
+
+| Code | Mixture limit (mixed positions per Mb tested) |
+| --- | --- |
+| `SAL` | 75 |
+
+A species with no limit has no flag: its count is reported, and `cast name` refuses
+mask reports for it. A flagged genome is not eligible to found (7.3), but it is
+still named and has a record (7.4). The flag goes in its record, also for a private
+isolate.
 
 ### 7.3 Leader rule
 
@@ -548,6 +557,13 @@ labels for 12 months.
   culture can match two lineages, because the mask removes the positions where
   they differ. The list of a private record holds public genomes only.
   Thus the merged view never links two private isolates to each other.
+- The mixture flag does not catch a mixed culture of two **close** strains.
+  In known-truth read mixtures of strains 3 to 33 SNPs apart (issue 84), the count
+  of mixed positions never rose above that of a clean genome, at any minor share
+  from 5% to 50% or depth from 30x to 120x, yet from a minor share of 20% to 30% the
+  mix was 0 to 2 SNPs from both strains. Such a genome can bridge two clusters up to
+  about 33 SNPs apart at t2 or t5 in the merged view. A bridge (one genome on one
+  side) needs a direct comparison of reads before it is used for an outbreak call.
 - Each new genome is compared with every earlier genome to fill its lists
   (7.4). For `N` genomes, a build makes `N(N-1)/2` comparisons between
   genomes. A record lists up to all earlier genomes at each level, so the size

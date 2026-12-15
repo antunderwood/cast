@@ -116,8 +116,9 @@ enum Command {
         #[arg(long)]
         report: PathBuf,
         /// Mixed positions per Mb of tested positions above which the genome
-        /// gets the flag `mixed`. Without it, the count is reported and no
-        /// genome is flagged: the limit per species is still open (record 0017).
+        /// gets the flag `mixed` (record 0017: SAL 75). With a limit, a genome
+        /// with fewer than half of its bases tested is also flagged `mixed`.
+        /// Without it, the count is reported and no genome is flagged.
         #[arg(long, value_name = "PER_MB")]
         mixture_limit: Option<f64>,
         /// bwa version used for the mapping, written to the report as given.
@@ -211,12 +212,13 @@ enum NameCommand {
         /// per genome of the snapshots, named <accession>.mask.tsv (as
         /// profiles are <accession>.castp). Every genome of the snapshots must
         /// have one; the run refuses and lists the missing ones. The flag is
-        /// made again from the report's mixed_positions and positions_tested
-        /// against the mixture limit that the spec version fixes for the
-        /// species; the report's flag and mixture_limit columns are not used
-        /// (a warning says when its flag differs). Refused while the species
-        /// has no limit (not yet set for any real species). A genome above the
-        /// limit gets "flags":["mixed"] in its record: it never founds a
+        /// made again from the report's bases, mixed_positions and
+        /// positions_tested against the mixture limit that the spec version
+        /// fixes for the species (SAL 75 per Mb); the report's flag and
+        /// mixture_limit columns are not used (a warning says when its flag
+        /// differs). Refused while the species has no limit. A genome above
+        /// the limit, or with fewer than half of its bases tested, gets
+        /// "flags":["mixed"] in its record: it never founds a
         /// cluster (where it would, its label stops at the last level it
         /// joined; its record keeps the lists at every level, with a null
         /// founder below the cut) and the merged view never joins two
@@ -304,7 +306,8 @@ enum NameCommand {
         /// again from the report's counts against the mixture limit that the
         /// spec version fixes for the species of the table, as for
         /// `cast name build --mask-reports`; refused while the species has no
-        /// limit. An isolate above the limit gets "mixed" in its flags; the
+        /// limit. An isolate above the limit, or with fewer than half of its
+        /// bases tested, gets "mixed" in its flags; the
         /// merged view never joins two clusters through it. Its label is made
         /// as without the flag (a private isolate never founds; where it would,
         /// its label keeps the provisional part). A report of another spec

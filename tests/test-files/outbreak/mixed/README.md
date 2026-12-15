@@ -34,9 +34,11 @@ values are what `cast mask` would write for these genomes with
 
 `cast name build` and `cast name assign` do not use the `flag` and
 `mixture_limit` columns of a report (Ant, 2026-12-14; record 0017). They
-read `mixed_positions` and `positions_tested`, and make the flag again with
-the mixture limit that the spec version fixes for the species. No real species
-has a limit yet, so `--mask-reports` is refused for every real species. For
+read `bases`, `mixed_positions` and `positions_tested`, and make the flag
+again with the mixture limit that the spec version fixes for the species
+(`SAL` 75 from 2026-12-15, issue 84; `--mask-reports` is refused for a species
+with no limit). A genome with fewer than half of its bases tested is also
+flagged; every report here has 60,000 of 60,000 bases tested. For
 the test species `TST` only, a test build (the cargo feature `test-limits`,
 which `cargo test` turns on and `cargo build` does not) has the limit 1,000
 mixed positions per Mb tested. For M, 417 / 60,000 is 6,950 per Mb, above
