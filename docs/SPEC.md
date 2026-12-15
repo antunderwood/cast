@@ -17,7 +17,10 @@ mismatch MUST return an error naming both versions.
 The spec version pins, at minimum: `k`, the canonicalisation rule, the site filters,
 the sketch hash and scale, the profile serialisation, the recombination filter
 variant and defaults (F1, `w` = 1000, `alpha` = 1e-3; section 4), and the threshold ladder. Any
-change to any of these is a major version bump. This is the only shared object in
+change to any of these is a major version bump. A major version bump also needs a
+migration band `h_t` for each level and a pass of the release gate (7.8): labels
+are carried over, and the release is refused when more than 1% of the genomes
+with a label down to t5 would change number. This is the only shared object in
 CAST and it is deliberately small, testable and versioned.
 
 Until the first release, `cast:1` is a draft and MAY still change any of these
@@ -511,8 +514,48 @@ read-masked PHE genomes) no pair within 10 SNPs was excluded.
 
 ### 7.8 Version change
 
-A new spec major version MUST publish an old-to-new label map. Labs SHOULD publish both
-labels for 12 months.
+When spec major version v2 replaces v1, labels are carried over, not recomputed
+(record 0014). A change of `k`, of a site filter, of the mask or of the
+recombination filter changes `d`, and a rule that reads only the new `d` would
+rename every genome that lies at exactly `t` from its founder. The migration
+follows `cast name migrate`:
+
+1. The order key of v1 MUST be kept. It does not depend on the spec version
+   (snapshot, INSDC first-public date, accession).
+2. Genomes are taken in that order. A founder MUST stay a founder at every level
+   where it founded under v1, with the same number: a founder is never demoted.
+   An isolate MUST keep its v1 founder at level `t` while that founder is inside
+   its v2 parent cluster and the v2 filtered `d` to it is at most `t + h_t`.
+   This check reads the filtered `d` only.
+3. Where the check fails, the isolate looks again at that level under v2, with
+   strict `t` and the 90% rule of 7.3, among the founders inside its parent
+   cluster. If none passes, it founds a cluster.
+4. A genome named for the first time is named under v2 with strict `t`.
+5. A new founder MUST get the next free number at its level.
+6. The **band** `h_t` of each level is the 99th percentile (nearest rank) of the
+   change in filtered `d` between v1 and v2, at least 1 SNP. The change is the
+   absolute difference between the v1 filtered `d` in the record and the v2
+   filtered `d`, for the pairs of a genome and its v1 founder at that level
+   whose v1 `d` is above `t/2` (every pair at t0). A genome is not paired with
+   itself. Only a pair near `t` can cross `t + h_t`, and the many close pairs
+   would make the band too narrow. The band MUST be published with the release.
+   `cast name migrate --calibrate --band-out` measures it.
+7. The **release gate**: before release, the maintainer MUST run steps 1 to 6 on
+   the public founder table. **Churn** is the number of genomes whose number
+   changed at any level from t250 down to t5, divided by the genomes whose v1
+   record has a founder at t5. If churn is above 1%, the version MUST be
+   fixed, or the release note MUST justify the change and publish the old-to-new
+   label map for the genomes that changed. `cast name migrate --churn` writes the
+   report (per level: kept, moved, fraction) and exits with code 3 when the gate
+   fails, after every output is written.
+
+A label then depends on the public sequence of spec versions, not on the
+current version alone, so the founder table of every version MUST stay
+published. A genome flagged `mixed` in v1 keeps that flag in v2 and founds
+nowhere (7.2); no v2 mask report is read. Where a v1 label differs from the v2
+label only in its spec major version, the genome is not in the map. A change that
+only lowers `d` changes no label, even with `h_t` = 0. A change that adds false
+SNPs (a distant reference) can fail the gate; that is the intended result.
 
 ### 7.9 Known limits
 

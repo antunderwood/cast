@@ -197,3 +197,60 @@ the m4 `TEST_J`: slots 0, 600 and 900 plus the dense block of 20 substitutions
 A keep step that read the unfiltered d (23 > 4) would look again at t2 with
 strict t; A fails (filtered d 3 > 2), so J would found at t2 with number 2:
 `TST2-L1:1.1.1.2.2`.
+
+## Calibration and churn (issue 88, rule 12)
+
+Hand work for `calibrate_measures_the_band_by_hand` and `gate_counts_churn_exactly`.
+The band of a level is the 99th percentile (nearest rank) of the absolute change in
+filtered `d` between v1 and v2, at least 1 SNP, over the pairs of a genome and its
+v1 founder at that level whose v1 `d` is above `t/2` (every pair at t0), a genome
+never paired with itself.
+
+### Band measured for v2 "up"
+
+The v1 pairs (genome, founder, d), from the v1 build above:
+
+| Level | Pairs and v1 d | Counts? |
+| --- | --- | --- |
+| t250 to t25 | K-A 4, M-A 5, N-A 4 | no: not above 125, 50, 25, 12.5 |
+| t10 | K-A 4, M-A 5, N-A 4 | no: not above 5 (M-A is 5, the edge) |
+| t5 | K-A 4, M-A 5, N-A 4 | yes: all above 2.5 |
+| t2 | N-M 1 | no: not above 1 (the edge) |
+| t0 | none | K, M and N found there |
+
+B and A found at t250, so they have no pair. At t5 the v2 d to A are 7, 8 and 4
+(table above), so the changes are 3, 3 and 0; sorted 0, 3, 3; rank
+ceil(0.99 x 3) = 3, so h_5 = 3. Every other level has no pair and takes the floor
+of 1. The band file:
+
+| t | h_t | pairs | percentile |
+| --- | --- | --- | --- |
+| 250, 100, 50, 25, 10 | 1 | 0 | NA |
+| 5 | 3 | 3 | 99 |
+| 2, 0 | 1 | 0 | NA |
+
+### Migration with this band
+
+K (7 <= 5 + 3) and M (8 <= 8) keep A at t5. N keeps A at t5 (4). At t2 its v1
+founder M is now inside A's t5 cluster, but d(M, N) = 4 under v2 is above 2 + 1:
+N looks again among the t2 founders of A's t5 cluster: A (4), K (11) and M (4) all
+fail strict t2. N founds at t2 with the next free number, 5, and keeps 4 at t0.
+Labels: A `1.1.1.1.1`, K `1.1.1.2.2`, M `1.1.1.3.3`, N `1.1.1.5.4`, B
+`2.2.2.4.5` (after `TST2-L1:` or `TST2-L2:` as in case 1).
+
+### Churn counts
+
+A number is kept or moved at each level; all 5 genomes have a founder at every
+level, so 5 are eligible everywhere. "t250 to t5" counts a genome once when its
+number moved at any of t250, t100, t50, t25, t10 or t5.
+
+| Run | Moved per level | Moved t250 to t5 | Gate |
+| --- | --- | --- | --- |
+| case 1, h_t = 2 | t5: M; t2: N | 1 of 5 (0.2) | fail, exit 3 |
+| case 2, h_t = 1 | t5: K, M; t2: N | 2 of 5 (0.4) | fail, exit 3 |
+| case 3, "low", h_t = 0 | none | 0 of 5 | pass |
+| measured band (above) | t2: N | 0 of 5 | pass |
+
+N moves at t2 only, below t5, so it does not count for the gate. The gate edge
+(1 of 100 passes, 2 of 100 fails, 1 of 99 fails) is checked on whole numbers by the
+unit test `gate_edge_is_exact`, because this set has 5 genomes.

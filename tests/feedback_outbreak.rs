@@ -2607,3 +2607,185 @@ fn migrate_refusals() {
     // The refused run left the v1 records as they were.
     assert_eq!(fs::read(&records).unwrap(), v1_bytes);
 }
+
+// Issue 88: band calibration, the churn report and the release gate (spec issue
+// 81, rule 12; record 0014 steps 6 and 7) on the same hand-built pair of spec
+// versions. The expected values are copied from the hand work in
+// tests/test-files/outbreak/migrate/README.md ("Calibration and churn").
+
+/// `cast name migrate` from v1 to version `v` with `--churn`, these flags in
+/// place of the band file, and these extra flags; returns the run, the folder of
+/// the outputs and the churn file.
+fn mig_churn(
+    test: &str,
+    v: &'static str,
+    band: &[&str],
+    extra: &[&str],
+) -> (Output, PathBuf, PathBuf) {
+    let (_, records) = mig_v1();
+    let (mut args, t2, _, _) = mig_args(test, v, "band_h2.tsv", &[&records]);
+    let at = args.iter().position(|a| a == "--band").unwrap();
+    args.drain(at..at + 2);
+    args.extend(band.iter().map(|x| x.to_string()));
+    let d = t2.parent().unwrap().to_path_buf();
+    let churn = d.join("churn.tsv");
+    args.extend(["--churn".to_string(), s(&churn).to_string()]);
+    args.extend(extra.iter().map(|x| x.to_string()));
+    let a: Vec<&str> = args.iter().map(String::as_str).collect();
+    (run(&a), d, churn)
+}
+
+/// The head of a churn report of the hand-built pair.
+fn churn_header() -> String {
+    format!(
+        "#cast_churn\t1\n#from\t{}\n#to\t{}\nlevel\tkept\tmoved\tfraction\n",
+        cast::SPEC_VERSION,
+        cast::TEST_V2_SPEC_VERSION
+    )
+}
+
+/// Rule 12: the churn report equals the hand count, and the gate fails above 1%
+/// down to t5 (exit 3, every output written); a change inside the band passes.
+#[test]
+fn gate_counts_churn_exactly() {
+    let header = churn_header();
+    // Case 1, h_t = 2: M moves at t5, N at t2. Of 5 genomes, 1 moved from t250
+    // to t5: 0.2 > 1%, so the gate fails.
+    let h2 = mig_file("band_h2.tsv");
+    let (o, d, churn) = mig_churn("mig_gate_h2", "up", &["--band", s(&h2)], &[]);
+    assert_eq!(
+        o.status.code(),
+        Some(3),
+        "{}",
+        String::from_utf8_lossy(&o.stderr)
+    );
+    assert_eq!(
+        fs::read_to_string(&churn).unwrap(),
+        format!(
+            "{header}t250\t5\t0\t0.000000\nt100\t5\t0\t0.000000\nt50\t5\t0\t0.000000\n\
+             t25\t5\t0\t0.000000\nt10\t5\t0\t0.000000\nt5\t4\t1\t0.200000\n\
+             t2\t4\t1\t0.200000\nt0\t5\t0\t0.000000\nt250_to_t5\t4\t1\t0.200000\n\
+             gate\tfail\t0.200000\n"
+        )
+    );
+    // Every output is written although the gate failed.
+    for f in ["v2.tsv", "v2.jsonl", "map.tsv"] {
+        assert!(d.join(f).is_file(), "{f}");
+    }
+    assert_eq!(
+        String::from_utf8_lossy(&o.stdout).lines().last(),
+        Some("gate\tfail\t1/5")
+    );
+    // Case 2, h_t = 1: K and M move at t5, N at t2: 2 of 5.
+    let h1 = mig_file("band_h1.tsv");
+    let (o, _, churn) = mig_churn("mig_gate_h1", "up", &["--band", s(&h1)], &[]);
+    assert_eq!(o.status.code(), Some(3));
+    assert_eq!(
+        fs::read_to_string(&churn).unwrap(),
+        format!(
+            "{header}t250\t5\t0\t0.000000\nt100\t5\t0\t0.000000\nt50\t5\t0\t0.000000\n\
+             t25\t5\t0\t0.000000\nt10\t5\t0\t0.000000\nt5\t3\t2\t0.400000\n\
+             t2\t4\t1\t0.200000\nt0\t5\t0\t0.000000\nt250_to_t5\t3\t2\t0.400000\n\
+             gate\tfail\t0.400000\n"
+        )
+    );
+    // Case 3, "low" with h_t = 0 (rule 11): no number moves, the gate passes.
+    let h0 = mig_file("band_h0.tsv");
+    let (o, _, churn) = mig_churn("mig_gate_h0", "low", &["--band", s(&h0)], &[]);
+    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+    assert_eq!(
+        fs::read_to_string(&churn).unwrap(),
+        format!(
+            "{header}t250\t5\t0\t0.000000\nt100\t5\t0\t0.000000\nt50\t5\t0\t0.000000\n\
+             t25\t5\t0\t0.000000\nt10\t5\t0\t0.000000\nt5\t5\t0\t0.000000\n\
+             t2\t5\t0\t0.000000\nt0\t5\t0\t0.000000\nt250_to_t5\t5\t0\t0.000000\n\
+             gate\tpass\n"
+        )
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&o.stdout).lines().last(),
+        Some("gate\tpass\t0/5")
+    );
+}
+
+/// The band measured from the data, by hand (README, "Calibration and churn"):
+/// at t5 the pairs K-A (d 4 to 7), M-A (5 to 8) and N-A (4 to 4) count, with
+/// changes 3, 3 and 0, so h_5 = 3. The pairs M-A at t10 (d 5, not above t/2 = 5)
+/// and N-M at t2 (d 1, not above 1) do not count. Every other level has no pair
+/// and takes the floor of 1 SNP. Run with this band, K and M keep A at t5, N
+/// moves at t2 only (its v1 founder M is 4 away, above 2 + 1), and the gate passes.
+#[test]
+fn calibrate_measures_the_band_by_hand() {
+    let band_dir = tmp("mig_calibrate_band");
+    let band = band_dir.join("band.tsv");
+    let (o, d, churn) = mig_churn(
+        "mig_calibrate",
+        "up",
+        &["--calibrate", "--band-out", s(&band)],
+        &[],
+    );
+    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+    let want_band = "#cast_band\t1\nt\th_t\tpairs\tpercentile\n\
+                     250\t1\t0\tNA\n100\t1\t0\tNA\n50\t1\t0\tNA\n25\t1\t0\tNA\n\
+                     10\t1\t0\tNA\n5\t3\t3\t99\n2\t1\t0\tNA\n0\t1\t0\tNA\n";
+    assert_eq!(fs::read_to_string(&band).unwrap(), want_band);
+    expect_labels(
+        &d.join("v2.jsonl"),
+        &[
+            ("A", "TST2-L1:1.1.1.1.1"),
+            ("K", "TST2-L1:1.1.1.2.2"),
+            ("M", "TST2-L1:1.1.1.3.3"),
+            ("N", "TST2-L1:1.1.1.5.4"),
+            ("B", "TST2-L2:2.2.2.4.5"),
+        ],
+    );
+    assert_eq!(
+        fs::read_to_string(&churn).unwrap(),
+        format!(
+            "{}t250\t5\t0\t0.000000\nt100\t5\t0\t0.000000\nt50\t5\t0\t0.000000\n\
+             t25\t5\t0\t0.000000\nt10\t5\t0\t0.000000\nt5\t5\t0\t0.000000\n\
+             t2\t4\t1\t0.200000\nt0\t5\t0\t0.000000\nt250_to_t5\t5\t0\t0.000000\n\
+             gate\tpass\n",
+            churn_header()
+        )
+    );
+    // The band file is a band file: migrate with it gives the same outputs.
+    let (o2, d2, churn2) = mig_churn("mig_calibrate_again", "up", &["--band", s(&band)], &[]);
+    assert!(o2.status.success());
+    for f in ["v2.tsv", "v2.jsonl", "map.tsv"] {
+        assert_eq!(
+            fs::read(d.join(f)).unwrap(),
+            fs::read(d2.join(f)).unwrap(),
+            "{f}"
+        );
+    }
+    assert_eq!(fs::read(&churn).unwrap(), fs::read(&churn2).unwrap());
+    // The same band for every thread count.
+    let band4 = band_dir.join("band4.tsv");
+    let (o4, _, _) = mig_churn(
+        "mig_calibrate_threads",
+        "up",
+        &["--calibrate", "--band-out", s(&band4), "--threads", "4"],
+        &[],
+    );
+    assert!(o4.status.success());
+    assert_eq!(fs::read_to_string(&band4).unwrap(), want_band);
+}
+
+/// A band is given or measured, not both; `--band-out` needs `--calibrate`.
+#[test]
+fn calibrate_flags_are_refused_together() {
+    let h2 = mig_file("band_h2.tsv");
+    let out = tmp("mig_calibrate_refuse").join("band.tsv");
+    let cases: [(&[&str], &str); 3] = [
+        (&["--calibrate", "--band", s(&h2)], "cannot be used with"),
+        (&["--band", s(&h2), "--band-out", s(&out)], "--calibrate"),
+        (&[], "--band"),
+    ];
+    for (i, (band, why)) in cases.into_iter().enumerate() {
+        let (o, d, _) = mig_churn(&format!("mig_calibrate_refuse_{i}"), "up", band, &[]);
+        let err = String::from_utf8_lossy(&o.stderr);
+        assert!(!o.status.success() && err.contains(why), "{i}: {err}");
+        assert!(!d.join("v2.jsonl").exists(), "{i}");
+    }
+}

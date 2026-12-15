@@ -582,6 +582,7 @@ the same rows on 40 of the genomes (780 pairs).
 | `run_real_table.py` | Section 5.1: label rules under two distance columns of the M6 pairs table | `sent_d_T1_near.json`, `sent_dmask_T0_own.json`, `sent_d_T2_mid.json` |
 | `select_genomes.py` | Section 5.2: chooses the 160 assemblies | `cast_enteritidis_160_genomes.tsv` |
 | `analyse_cast.py` | Section 5.2: change in d and label churn on the CAST pairs, in accession order | `cast_enteritidis.json` (inputs `pairs_k31.tsv.gz`, `pairs_k25.tsv.gz`, `cast_enteritidis_order.txt`) |
+| `migrate_check.sh` | Issue 88: `cast name migrate --calibrate --churn` on the 160 real genomes, v1 at k 31 and v2 at k 25 (about 12 min on 4 cores, needs `WORK_DIR`): band h_t = 4, 3, 7, 3, 2, 3, 1, 1 from t250 to t0; 0 of 160 genomes change number at any level, so the gate passes. The stored study (section 5.2) gives the same 3, 2, 3, 1, 1 from t25 to t0 and 0% renamed; it differs at t250 to t50 because it used the unfiltered d where d is above 60 (the filter ran only up to there), and the tool uses the filtered d of every pair | `migrate_k31_k25_band.tsv`, `migrate_k31_k25_churn.tsv` |
 | `sim_pop.py`, `run_sim.py` | Section 5.3: the simulated species and the experiments | |
 | `multi.py`, `summarise_multi.py` | Section 5.3: 5 seeds, 3 sizes of change, recompute and fixed band | `multi.json`, `multi_summary.txt` |
 | `multi_calibrated.py` | Section 5.3: the calibrated band | `multi_calibrated.json` |
