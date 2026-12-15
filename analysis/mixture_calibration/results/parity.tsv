@@ -1,0 +1,6 @@
+check	yes	no
+cast_mask_equals_stored	144	2
+cast_mask_equals_mask_py	144	2
+profile_hash_equal	144	2
+mixed_equals_mixcheck_all_sets	906	0
+cast_mask_equals_mask_py_all_sets	767	139

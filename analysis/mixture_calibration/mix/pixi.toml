@@ -1,0 +1,17 @@
+# Environment of the known-truth mixture arm (issue #84). The same pins as
+# ../pixi.toml plus seqtk. Kept apart from ../pixi.toml so that installing
+# seqtk does not touch the environment of the running main calibration.
+[workspace]
+channels = ['conda-forge', 'bioconda']
+name = "mixture_arm"
+platforms = ['linux-64']
+version = "0.1.0"
+
+[tasks]
+
+[dependencies]
+bwa = "==0.7.17"
+samtools = "==1.19.2"
+sra-tools = "==3.0.3"
+seqtk = "==1.4"
+python = "3.12.*"
