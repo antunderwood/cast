@@ -342,6 +342,11 @@ pub fn mask_assembly(
         let asm = out[c].seq[pos0];
         let piled = cols[2].to_ascii_uppercase();
         let base_ok = match piled.as_slice() {
+            // At a position with no reads, samtools 1.19.2 `mpileup -a` can
+            // write N or another base than the assembly's (issue 84: contig
+            // ends of GCA_006632225.1 and GCA_008050695.1). Such a position is
+            // masked for depth below, so its base column is not checked.
+            [_] if cols[3] == b"0" => true,
             [b] => *b == asm || (*b == b'N' && !matches!(asm, b'A' | b'C' | b'G' | b'T')),
             _ => false,
         };
@@ -626,6 +631,22 @@ mod tests {
     }
 
     #[test]
+    fn base_column_at_zero_depth_is_not_checked() {
+        // samtools 1.19.2 `mpileup -a` can write N, or a base other than the
+        // assembly's, at positions with no reads (seen at contig ends of
+        // GCA_006632225.1 and GCA_008050695.1, issue 84). Such a position is
+        // masked for depth; it is not a sign that the pileup was made against
+        // another assembly.
+        let p = "c\t1\tA\t10\t..........\t??????????\nc\t2\tN\t0\t*\t*\nc\t3\tT\t0\t*\t*\n";
+        let (m, counts) = mask_text(asm(), p).unwrap();
+        assert_eq!(m[0].seq, b"ANNN");
+        assert_eq!(counts.masked_low_depth, 3);
+        // With reads, an N against an A, C, G or T base is still refused.
+        let p = "c\t2\tN\t10\t..........\t??????????\n";
+        assert!(mask_text(asm(), p).is_err());
+    }
+
+    #[test]
     fn crlf_and_empty_lines_are_read() {
         let p = "c\t1\tA\t10\t..........\t??????????\r\n\nc\t2\tC\t0\t*\t*";
         let (m, _) = mask_text(asm(), p).unwrap();
@@ -640,7 +661,7 @@ mod tests {
             "c\t5\tA\t0\t*\t*\n",                   // past the end
             "c\t0\tA\t0\t*\t*\n",                   // not 1-based
             "c\t1\tA\t0\t*\t*\nc\t1\tA\t0\t*\t*\n", // twice
-            "c\t1\tC\t0\t*\t*\n",                   // other assembly
+            "c\t1\tC\t1\t.\t?\n",                   // other assembly (checked where reads are)
             "c\t1\tA\t0\t*\t*\t0\t*\t*\n",          // two BAMs
             "c\t1\tA\t0\t*\n",                      // too few columns
             "c\t1\tA\t3\t..\t??\n",                 // depth column disagrees
