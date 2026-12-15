@@ -236,6 +236,19 @@ pub fn profile_assembly(
     profile_assembly_threads(contigs, k, 1)
 }
 
+/// [`profile_assembly`], but the profile carries the test-only spec version
+/// [`crate::TEST_V2_SPEC_VERSION`]: the "v2" profiles of the migration tests
+/// (issue 87). Only builds with the feature `test-versions` have it.
+#[cfg(feature = "test-versions")]
+pub fn profile_assembly_test_version(
+    contigs: &[Vec<u8>],
+    k: usize,
+) -> Result<(Profile, WindowCounts), ProfileError> {
+    let (mut p, counts) = profile_assembly(contigs, k)?;
+    p.spec_version = crate::TEST_V2_SPEC_VERSION.to_string();
+    Ok((p, counts))
+}
+
 /// [`profile_assembly`] with contigs shared out among `threads` threads (at least
 /// 1). The output is byte-identical for every thread count.
 pub fn profile_assembly_threads(

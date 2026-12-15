@@ -1963,3 +1963,647 @@ fn query_private_isolate() {
         })
     );
 }
+
+// ---------------------------------------------------------------------------
+// Issue 87: `cast name migrate` with a given band (spec issue 81, rules 10, 11,
+// 13 and 14; record 0014) on the hand-built pair of spec versions in
+// tests/test-files/outbreak/migrate. Every expected label, founder row and map
+// row below is copied from the hand work in its README.md.
+
+/// The genomes of the migration set, in the order key of migrate/S1.tsv.
+const MIG_GENOMES: [&str; 5] = ["A", "K", "M", "N", "B"];
+
+/// v1 labels (migrate/README.md, "v1 build").
+const MIG_V1_LABELS: [(&str, &str); 5] = [
+    ("A", "TST1-L1:1.1.1.1.1"),
+    ("K", "TST1-L1:1.1.1.2.2"),
+    ("M", "TST1-L1:1.1.1.3.3"),
+    ("N", "TST1-L1:1.1.1.3.4"),
+    ("B", "TST1-L2:2.2.2.4.5"),
+];
+
+/// Case 1: v2 "up" with h_t = 2. K at t5 + h keeps; M at t5 + h + 1 moves.
+const MIG_UP_H2_LABELS: [(&str, &str); 5] = [
+    ("A", "TST2-L1:1.1.1.1.1"),
+    ("K", "TST2-L1:1.1.1.2.2"),
+    ("M", "TST2-L1:1.1.3.3.3"),
+    ("N", "TST2-L1:1.1.1.5.4"),
+    ("B", "TST2-L2:2.2.2.4.5"),
+];
+
+/// Case 2: v2 "up" with h_t = 1: K and M both found at t5, in order (3, 4).
+const MIG_UP_H1_LABELS: [(&str, &str); 5] = [
+    ("A", "TST2-L1:1.1.1.1.1"),
+    ("K", "TST2-L1:1.1.3.2.2"),
+    ("M", "TST2-L1:1.1.4.3.3"),
+    ("N", "TST2-L1:1.1.1.5.4"),
+    ("B", "TST2-L2:2.2.2.4.5"),
+];
+
+/// Case 3: v2 "low" (only lowers d) with h_t = 0: every number kept.
+const MIG_LOW_H0_LABELS: [(&str, &str); 5] = [
+    ("A", "TST2-L1:1.1.1.1.1"),
+    ("K", "TST2-L1:1.1.1.2.2"),
+    ("M", "TST2-L1:1.1.1.3.3"),
+    ("N", "TST2-L1:1.1.1.3.4"),
+    ("B", "TST2-L2:2.2.2.4.5"),
+];
+
+fn mig_file(name: &str) -> PathBuf {
+    files().join("migrate").join(name)
+}
+
+/// The assembly of genome `g` in version `v` ("v1", "up" or "low").
+fn mig_assembly(v: &str, g: &str) -> PathBuf {
+    match (v, g) {
+        (_, "A" | "B") => m4_file(&format!("TEST_{g}.fa.gz")),
+        ("up", "N") => mig_file("v1/TEST_N.fa.gz"),
+        _ => mig_file(&format!("{v}/TEST_{g}.fa.gz")),
+    }
+}
+
+/// The profiles `<accession>.castp` of version `v`, made once per version:
+/// v1 with `cast profile` (this build's spec version), "up" and "low" with the
+/// test-only second version.
+fn mig_profiles(v: &'static str) -> PathBuf {
+    use std::collections::HashMap;
+    use std::sync::{Mutex, OnceLock};
+    static DIRS: OnceLock<Mutex<HashMap<&'static str, PathBuf>>> = OnceLock::new();
+    let mut dirs = DIRS.get_or_init(Default::default).lock().unwrap();
+    dirs.entry(v)
+        .or_insert_with(|| {
+            let d = tmp(&format!("mig_profiles_{v}"));
+            for g in MIG_GENOMES {
+                let fa = mig_assembly(v, g);
+                let out = d.join(format!("{}.castp", acc(g)));
+                if v == "v1" {
+                    ok(&["profile", s(&fa), "-o", s(&out)]);
+                } else {
+                    let seqs: Vec<Vec<u8>> = cast::read_assembly(&fa)
+                        .unwrap()
+                        .into_iter()
+                        .map(|c| c.seq)
+                        .collect();
+                    let (p, _) =
+                        cast::profile::profile_assembly_test_version(&seqs, cast::DEFAULT_K)
+                            .unwrap();
+                    cast::write_profile(&out, &p).unwrap();
+                }
+            }
+            d
+        })
+        .clone()
+}
+
+/// The v1 founder table and records of migrate/S1.tsv, made once.
+fn mig_v1() -> (PathBuf, PathBuf) {
+    static V1: std::sync::OnceLock<(PathBuf, PathBuf)> = std::sync::OnceLock::new();
+    V1.get_or_init(|| {
+        let d = tmp("mig_v1");
+        let (table, records) = (d.join("v1.tsv"), d.join("v1.jsonl"));
+        ok(&[
+            "name",
+            "build",
+            "--species",
+            "TST",
+            "--snapshots",
+            s(&mig_file("S1.tsv")),
+            "--profiles",
+            s(&mig_profiles("v1")),
+            "-o",
+            s(&table),
+            "--records",
+            s(&records),
+        ]);
+        (table, records)
+    })
+    .clone()
+}
+
+/// The arguments of `cast name migrate` from v1 to version `v` with a band,
+/// writing into a new folder `test`; returns the args and the three outputs.
+fn mig_args(
+    test: &str,
+    v: &'static str,
+    band: &str,
+    records: &[&Path],
+) -> (Vec<String>, PathBuf, PathBuf, PathBuf) {
+    let (table, _) = mig_v1();
+    let d = tmp(test);
+    let (t2, r2, map) = (d.join("v2.tsv"), d.join("v2.jsonl"), d.join("map.tsv"));
+    let mut args: Vec<String> = ["name", "migrate", "--old-table", s(&table), "--old-records"]
+        .iter()
+        .map(|x| x.to_string())
+        .collect();
+    args.extend(records.iter().map(|p| s(p).to_string()));
+    for (k, v) in [
+        ("--profiles", s(&mig_profiles(v)).to_string()),
+        ("--band", s(&mig_file(band)).to_string()),
+        ("--out-table", s(&t2).to_string()),
+        ("--out-records", s(&r2).to_string()),
+        ("--map", s(&map).to_string()),
+    ] {
+        args.push(k.to_string());
+        args.push(v);
+    }
+    (args, t2, r2, map)
+}
+
+/// Migrate from v1 to version `v` with a band; returns (v2 table, v2 records, map).
+fn migrate(test: &str, v: &'static str, band: &str) -> (PathBuf, PathBuf, PathBuf) {
+    let (_, records) = mig_v1();
+    let (args, t2, r2, map) = mig_args(test, v, band, &[&records]);
+    let a: Vec<&str> = args.iter().map(String::as_str).collect();
+    ok(&a);
+    (t2, r2, map)
+}
+
+fn expect_labels(records: &Path, want: &[(&str, &str)]) {
+    let want: Vec<(String, String)> = want.iter().map(|(g, l)| (acc(g), l.to_string())).collect();
+    assert_eq!(labels(records), want, "{}", records.display());
+}
+
+/// Rule 10 (spec issue 81; record 0014, consequences): a genome whose v2 d to
+/// its founder is t + h_t keeps its label; one at t + h_t + 1 moves.
+#[test]
+fn migrate_keeps_genome_within_band() {
+    let (_, v1_records) = mig_v1();
+    expect_labels(&v1_records, &MIG_V1_LABELS);
+    let (_, records, _) = migrate("mig_up_h2", "up", "band_h2.tsv");
+    expect_labels(&records, &MIG_UP_H2_LABELS);
+    // The band of each level is read at its own level: h_t = 2 at t5 only
+    // gives the same labels.
+    let (_, records_t5, _) = migrate("mig_up_t5_h2", "up", "band_t5_h2.tsv");
+    expect_labels(&records_t5, &MIG_UP_H2_LABELS);
+    // K is 7 = 5 + 2 from A at t5 in v2 and keeps A; M is 8 and moves.
+    let k = levels(&record_of(&records, "TEST_K.1"));
+    assert_eq!((k[5].0, k[5].1.as_str()), (5, "TEST_A.1"));
+    let rk = record_of(&records, "TEST_K.1");
+    let v = cast_json(&rk);
+    let t5 = v["levels"].as_array()[5];
+    assert_eq!(t5["d_filtered"].as_str(), "7");
+    assert_eq!(t5["n"].as_str(), "59760");
+    let m = levels(&record_of(&records, "TEST_M.1"));
+    assert_eq!((m[4].0, m[4].1.as_str()), (10, "TEST_A.1"));
+    assert_eq!((m[5].0, m[5].1.as_str()), (5, "TEST_M.1"));
+}
+
+/// Case 1 of migrate/README.md: the v2 founder table (founds_at, founders,
+/// numbers) and the map, as worked out by hand. The numbers do not follow the
+/// row order, so the table has the number columns (layout 2), and it reads
+/// back to the same bytes.
+#[test]
+fn migrate_table_and_map_match_hand_work() {
+    let (table, _, map) = migrate("mig_table", "up", "band_h2.tsv");
+    let text = fs::read_to_string(&table).unwrap();
+    assert!(text.starts_with("#cast_founder_table\t2\n#spec_version\tcast:2-test.1\n"));
+    let a = "TEST_A.1";
+    let want = [
+        (
+            "TEST_A.1",
+            "250",
+            [a; 8].join("\t"),
+            "1\t1\t1\t1\t1\t1\t1\t1",
+        ),
+        (
+            "TEST_K.1",
+            "2",
+            format!("{a}\t{a}\t{a}\t{a}\t{a}\t{a}\tTEST_K.1\tTEST_K.1"),
+            ".\t.\t.\t.\t.\t.\t2\t2",
+        ),
+        (
+            "TEST_M.1",
+            "5",
+            format!("{a}\t{a}\t{a}\t{a}\t{a}\tTEST_M.1\tTEST_M.1\tTEST_M.1"),
+            ".\t.\t.\t.\t.\t3\t3\t3",
+        ),
+        (
+            "TEST_N.1",
+            "2",
+            format!("{a}\t{a}\t{a}\t{a}\t{a}\t{a}\tTEST_N.1\tTEST_N.1"),
+            ".\t.\t.\t.\t.\t.\t5\t4",
+        ),
+        (
+            "TEST_B.1",
+            "250",
+            ["TEST_B.1"; 8].join("\t"),
+            "2\t2\t2\t2\t2\t2\t4\t5",
+        ),
+    ];
+    let rows = body(&text);
+    assert_eq!(rows.len(), want.len());
+    for (row, (accession, founds_at, founders, numbers)) in rows.iter().zip(&want) {
+        let f: Vec<&str> = row.split('\t').collect();
+        assert_eq!(f.len(), 22, "{row}");
+        assert_eq!((f[0], f[4]), (*accession, *founds_at), "{row}");
+        assert_eq!(f[5..13].join("\t"), *founders, "{row}");
+        assert_eq!(f[13..21].join("\t"), *numbers, "{row}");
+    }
+    let back = cast::name::read_founder_table(&table).unwrap();
+    assert_eq!(cast::name::founder_table_text(&back), text);
+    let map = fs::read_to_string(&map).unwrap();
+    assert_eq!(
+        map,
+        "#cast_label_map\t1\n#from\tcast:1-dev.1\n#to\tcast:2-test.1\n\
+         #band_h\t2,2,2,2,2,2,2,2\n\
+         accession\told_label\tnew_label\n\
+         TEST_M.1\tTST1-L1:1.1.1.3.3\tTST2-L1:1.1.3.3.3\n\
+         TEST_N.1\tTST1-L1:1.1.1.3.4\tTST2-L1:1.1.1.5.4\n"
+    );
+}
+
+/// Rule 14, new founders (migrate/README.md case 2): with h_t = 1, K and then
+/// M found at t5, and get the next free numbers in order, 3 and 4, above the
+/// v1 numbers (A 1, B 2).
+#[test]
+fn migrate_new_founders_get_next_free_numbers() {
+    let (_, records, _) = migrate("mig_up_h1", "up", "band_h1.tsv");
+    expect_labels(&records, &MIG_UP_H1_LABELS);
+}
+
+/// Rule 11 (migrate/README.md case 3): with h_t = 0, a v2 that only lowers d
+/// changes no label. The map has no row, and the table keeps layout 1: it is
+/// the v1 table with the v2 spec version and labels.
+#[test]
+fn migrate_lower_d_keeps_every_label() {
+    let (table, records, map) = migrate("mig_low_h0", "low", "band_h0.tsv");
+    expect_labels(&records, &MIG_LOW_H0_LABELS);
+    assert_eq!(body(&fs::read_to_string(&map).unwrap()), Vec::<&str>::new());
+    let (v1_table, _) = mig_v1();
+    let strip = |p: &Path| -> Vec<String> {
+        fs::read_to_string(p)
+            .unwrap()
+            .lines()
+            .filter(|l| !l.starts_with("#spec_version"))
+            .map(|l| {
+                // Drop the profile hash (it changes with the version) and the
+                // spec major of the label.
+                let mut f: Vec<String> = l.split('\t').map(str::to_string).collect();
+                if f.len() == 14 && f[0].starts_with("TEST_") {
+                    f[1].clear();
+                    f[13] = f[13].replacen("TST1", "TST", 1).replacen("TST2", "TST", 1);
+                }
+                f.join("\t")
+            })
+            .collect()
+    };
+    assert!(fs::read_to_string(&table)
+        .unwrap()
+        .starts_with("#cast_founder_table\t1\n"));
+    assert_eq!(strip(&table), strip(&v1_table));
+}
+
+/// Rule 14 (spec issue 81): every v1 founder stays a founder at every level
+/// where it founded, with the same number, in all three cases.
+#[test]
+fn migrate_founders_keep_their_numbers() {
+    let (v1_table, _) = mig_v1();
+    let v1 = cast::name::read_founder_table(&v1_table).unwrap();
+    for (test, v, band) in [
+        ("mig_keep_up_h2", "up", "band_h2.tsv"),
+        ("mig_keep_up_h1", "up", "band_h1.tsv"),
+        ("mig_keep_low_h0", "low", "band_h0.tsv"),
+    ] {
+        let (table, _, _) = migrate(test, v, band);
+        let v2 = cast::name::read_founder_table(&table).unwrap();
+        for old in &v1.rows {
+            let new = v2
+                .rows
+                .iter()
+                .find(|r| r.accession == old.accession)
+                .unwrap_or_else(|| panic!("{test}: {} is no longer a founder", old.accession));
+            assert!(new.founds_at <= old.founds_at, "{test}: {}", old.accession);
+            for level in old.founds_at..8 {
+                assert_eq!(
+                    new.numbers[level], old.numbers[level],
+                    "{test}: {} at level {level}",
+                    old.accession
+                );
+            }
+        }
+    }
+}
+
+/// Rule 13 (spec issue 81): any input order of the records, and any thread
+/// count or memory limit, give byte-identical v2 outputs.
+#[test]
+fn migrate_is_deterministic_in_any_order() {
+    let (t1, r1, m1) = migrate("mig_order_ref", "up", "band_h2.tsv");
+    // The v1 records split into two files, given in reverse order of lines.
+    let (_, records) = mig_v1();
+    let d = tmp("mig_order_in");
+    let lines: Vec<String> = fs::read_to_string(&records)
+        .unwrap()
+        .lines()
+        .rev()
+        .map(|l| format!("{l}\n"))
+        .collect();
+    let (a, b) = (d.join("b.jsonl"), d.join("a.jsonl"));
+    fs::write(&a, lines[..2].concat()).unwrap();
+    fs::write(&b, lines[2..].concat()).unwrap();
+    let (mut args, t2, r2, m2) = mig_args("mig_order_out", "up", "band_h2.tsv", &[&a, &b]);
+    args.extend(["--threads", "3", "--max-profiles-in-memory", "2"].map(String::from));
+    let x: Vec<&str> = args.iter().map(String::as_str).collect();
+    ok(&x);
+    for (p, q) in [(&t1, &t2), (&r1, &r2), (&m1, &m2)] {
+        assert_eq!(
+            fs::read(p).unwrap(),
+            fs::read(q).unwrap(),
+            "{}",
+            q.display()
+        );
+    }
+}
+
+/// `cast name migrate` never compares a v1 profile with a v2 profile: a v1
+/// profile among the v2 profiles is refused, and nothing is written.
+#[test]
+fn migrate_refuses_a_v1_profile() {
+    let d = tmp("mig_v1_profile_in");
+    for g in MIG_GENOMES {
+        let name = format!("{}.castp", acc(g));
+        let from = if g == "K" {
+            mig_profiles("v1")
+        } else {
+            mig_profiles("up")
+        };
+        fs::copy(from.join(&name), d.join(&name)).unwrap();
+    }
+    let (_, records) = mig_v1();
+    let (mut args, t2, r2, m2) = mig_args("mig_v1_profile", "up", "band_h2.tsv", &[&records]);
+    let at = args.iter().position(|a| a == "--profiles").unwrap();
+    args[at + 1] = s(&d).to_string();
+    let x: Vec<&str> = args.iter().map(String::as_str).collect();
+    let o = run(&x);
+    let err = String::from_utf8(o.stderr).unwrap();
+    assert!(!o.status.success());
+    assert!(
+        err.contains("TEST_K.1")
+            && err.contains("spec version \"cast:1-dev.1\" is not supported")
+            && err.contains("(supported: cast:2-test.1)"),
+        "{err}"
+    );
+    for p in [t2, r2, m2] {
+        assert!(!p.exists(), "{}", p.display());
+    }
+}
+
+/// A band file that does not follow the ladder, or has a bad h_t, is refused.
+#[test]
+fn migrate_refuses_a_bad_band() {
+    let good = fs::read_to_string(mig_file("band_h2.tsv")).unwrap();
+    let d = tmp("mig_bad_band_in");
+    let (_, records) = mig_v1();
+    for (i, (bad, why)) in [
+        (good.replacen("5\t2\tNA", "5\t-1\tNA", 1), "h_t must be"),
+        (
+            good.replacen("10\t2\tNA\tNA\n", "", 1),
+            "one row for each level",
+        ),
+        (good.replacen("10\t2", "5\t2", 1), "expected t = 10"),
+        (
+            good.replacen("#cast_band\t1", "#cast_band\t2", 1),
+            "#cast_band",
+        ),
+        (
+            good.replacen("0\t2\tNA\tNA", "0\t2\tmany\tNA", 1),
+            "pairs must be",
+        ),
+        (
+            good.replacen("250\t2\tNA", "250\t18446744073709551615\tNA", 1),
+            "too large",
+        ),
+    ]
+    .iter()
+    .enumerate()
+    {
+        let band = d.join(format!("band{i}.tsv"));
+        fs::write(&band, bad).unwrap();
+        let (mut args, ..) = mig_args(
+            &format!("mig_bad_band{i}"),
+            "up",
+            "band_h2.tsv",
+            &[&records],
+        );
+        let at = args.iter().position(|a| a == "--band").unwrap();
+        args[at + 1] = s(&band).to_string();
+        let x: Vec<&str> = args.iter().map(String::as_str).collect();
+        let o = run(&x);
+        let err = String::from_utf8(o.stderr).unwrap();
+        assert!(!o.status.success(), "{why}");
+        assert!(err.contains(why), "{why}: {err}");
+    }
+}
+
+/// A genome flagged `mixed` keeps the rule of issue 85 in v2: on the mixed set
+/// (tests/test-files/outbreak/mixed) with the same assemblies under v2 and
+/// h_t = 0, M still founds nowhere and keeps its cut label, and every label
+/// keeps its numbers.
+#[test]
+fn migrate_keeps_the_mixed_rule() {
+    let reports = mixed_dir().join("mask_reports");
+    let (table, records, _) =
+        name_build("mig_mixed_v1", &with_m(), &["--mask-reports", s(&reports)]);
+    let v2 = tmp("mig_mixed_profiles");
+    let mut genomes: Vec<(String, PathBuf)> = M4_GENOMES
+        .iter()
+        .map(|g| (acc(g), m4_file(&format!("TEST_{g}.fa.gz"))))
+        .collect();
+    genomes.push(("TEST_M.1".into(), mixed_dir().join("TEST_M.fa.gz")));
+    for (a, fa) in &genomes {
+        let seqs: Vec<Vec<u8>> = cast::read_assembly(fa)
+            .unwrap()
+            .into_iter()
+            .map(|c| c.seq)
+            .collect();
+        let (p, _) = cast::profile::profile_assembly_test_version(&seqs, cast::DEFAULT_K).unwrap();
+        cast::write_profile(&v2.join(format!("{a}.castp")), &p).unwrap();
+    }
+    let d = tmp("mig_mixed");
+    let (t2, r2, map) = (d.join("v2.tsv"), d.join("v2.jsonl"), d.join("map.tsv"));
+    ok(&[
+        "name",
+        "migrate",
+        "--old-table",
+        s(&table),
+        "--old-records",
+        s(&records),
+        "--profiles",
+        s(&v2),
+        "--band",
+        s(&mig_file("band_h0.tsv")),
+        "--out-table",
+        s(&t2),
+        "--out-records",
+        s(&r2),
+        "--map",
+        s(&map),
+    ]);
+    let want: Vec<(String, String)> = labels(&records)
+        .into_iter()
+        .map(|(a, l)| (a, l.replacen("TST1", "TST2", 1)))
+        .collect();
+    assert_eq!(labels(&r2), want);
+    assert_eq!(
+        want.iter().find(|(a, _)| a == "TEST_M.1").unwrap().1,
+        "TST2-L1:1.1.1"
+    );
+    let rm = record_of(&r2, "TEST_M.1");
+    assert_eq!(json_field(&rm, "flags"), "[\"mixed\"]");
+    assert!(!fs::read_to_string(&t2).unwrap().contains("TEST_M.1"));
+    assert_eq!(body(&fs::read_to_string(&map).unwrap()), Vec::<&str>::new());
+}
+
+/// Case 4 of migrate/README.md: the keep step reads the filtered d. Under v2,
+/// J is 23 SNPs from A, of which the recombination filter removes 20 (a dense
+/// block); filtered d 3 is within t2 + h_t (2), so J keeps every number.
+#[test]
+fn migrate_keep_reads_filtered_d() {
+    let d = tmp("mig_j");
+    let (v1p, v2p) = (d.join("v1"), d.join("v2"));
+    fs::create_dir_all(&v1p).unwrap();
+    fs::create_dir_all(&v2p).unwrap();
+    let a = m4_file("TEST_A.fa.gz");
+    for (v2, j) in [
+        (false, mig_file("v1/TEST_J.fa.gz")),
+        (true, m4_file("TEST_J.fa.gz")),
+    ] {
+        for (name, fa) in [("TEST_A.1", &a), ("TEST_J.1", &j)] {
+            let dir = if v2 { &v2p } else { &v1p };
+            let out = dir.join(format!("{name}.castp"));
+            if !v2 {
+                ok(&["profile", s(fa), "-o", s(&out)]);
+            } else {
+                let seqs: Vec<Vec<u8>> = cast::read_assembly(fa)
+                    .unwrap()
+                    .into_iter()
+                    .map(|c| c.seq)
+                    .collect();
+                let (p, _) =
+                    cast::profile::profile_assembly_test_version(&seqs, cast::DEFAULT_K).unwrap();
+                cast::write_profile(&out, &p).unwrap();
+            }
+        }
+    }
+    let (t1, r1) = (d.join("v1.tsv"), d.join("v1.jsonl"));
+    ok(&[
+        "name",
+        "build",
+        "--species",
+        "TST",
+        "--snapshots",
+        s(&mig_file("SJ.tsv")),
+        "--profiles",
+        s(&v1p),
+        "-o",
+        s(&t1),
+        "--records",
+        s(&r1),
+    ]);
+    expect_labels(
+        &r1,
+        &[("A", "TST1-L1:1.1.1.1.1"), ("J", "TST1-L1:1.1.1.1.2")],
+    );
+    let (t2, r2, map) = (d.join("v2.tsv"), d.join("v2.jsonl"), d.join("map.tsv"));
+    ok(&[
+        "name",
+        "migrate",
+        "--old-table",
+        s(&t1),
+        "--old-records",
+        s(&r1),
+        "--profiles",
+        s(&v2p),
+        "--band",
+        s(&mig_file("band_h2.tsv")),
+        "--out-table",
+        s(&t2),
+        "--out-records",
+        s(&r2),
+        "--map",
+        s(&map),
+    ]);
+    expect_labels(
+        &r2,
+        &[("A", "TST2-L1:1.1.1.1.1"), ("J", "TST2-L1:1.1.1.1.2")],
+    );
+    let rj = record_of(&r2, "TEST_J.1");
+    let v = cast_json(&rj);
+    let t10 = v["levels"].as_array()[4];
+    assert_eq!(
+        (t10["d"].as_str(), t10["d_filtered"].as_str()),
+        ("23".to_string(), "3".to_string())
+    );
+    assert_eq!(body(&fs::read_to_string(&map).unwrap()), Vec::<&str>::new());
+}
+
+/// Refusals with a reason, and nothing written: an output that is also an
+/// input, a missing v2 profile, an output folder that does not exist, and a
+/// v1 table of a spec version this build cannot migrate from.
+#[test]
+fn migrate_refusals() {
+    let (table, records) = mig_v1();
+    let v1_bytes = fs::read(&records).unwrap();
+    let d = tmp("mig_refuse_in");
+    let other = d.join("other_version.tsv");
+    fs::write(
+        &other,
+        fs::read_to_string(&table)
+            .unwrap()
+            .replacen("cast:1-dev.1", "cast:1-dev.9", 1),
+    )
+    .unwrap();
+    let no_k = d.join("profiles_no_k");
+    fs::create_dir_all(&no_k).unwrap();
+    for g in ["A", "M", "N", "B"] {
+        let name = format!("{}.castp", acc(g));
+        fs::copy(mig_profiles("up").join(&name), no_k.join(&name)).unwrap();
+    }
+    let cases: [(&str, &str, String, &str); 4] = [
+        (
+            "over_input",
+            "--out-records",
+            s(&records).to_string(),
+            "is also the input",
+        ),
+        (
+            "no_profile",
+            "--profiles",
+            s(&no_k).to_string(),
+            "TEST_K.1: no v2 profile file",
+        ),
+        (
+            "no_folder",
+            "--map",
+            s(&d.join("absent/map.tsv")).to_string(),
+            "output folder does not exist",
+        ),
+        (
+            "other_version",
+            "--old-table",
+            s(&other).to_string(),
+            "knows no migration from spec version cast:1-dev.9",
+        ),
+    ];
+    for (test, key, value, why) in cases {
+        let (mut args, t2, r2, m2) = mig_args(
+            &format!("mig_refuse_{test}"),
+            "up",
+            "band_h2.tsv",
+            &[&records],
+        );
+        let at = args.iter().position(|a| a == key).unwrap();
+        args[at + 1] = value;
+        let x: Vec<&str> = args.iter().map(String::as_str).collect();
+        let o = run(&x);
+        let err = String::from_utf8(o.stderr).unwrap();
+        assert!(!o.status.success(), "{test}");
+        assert!(err.contains(why), "{test}: {err}");
+        assert!(!t2.exists() && !m2.exists(), "{test}");
+        if test != "over_input" {
+            assert!(!r2.exists(), "{test}");
+        }
+    }
+    // The refused run left the v1 records as they were.
+    assert_eq!(fs::read(&records).unwrap(), v1_bytes);
+}

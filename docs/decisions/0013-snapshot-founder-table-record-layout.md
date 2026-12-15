@@ -91,6 +91,20 @@ A reader refuses a table:
 `cast name build` checks the spec version and species of the table against the
 run.
 
+**Founder table, layout 2** (issue 87; Ant chose it, card, 2026-12-14). In
+layout 1 a founder's number at a level is its place among that level's founders
+in row order. After a migration across spec versions (record 0014) founders keep
+their v1 numbers and a new founder gets the next free number, so the numbers no
+longer follow the row order. Such a table is written in layout 2: magic line
+`#cast_founder_table<TAB>2`, and 8 columns `n250` to `n0` between `f0` and
+`label`, with the founder's number from `founds_at` on and `.` above it. A
+table whose numbers follow the row order is always written in layout 1, so the
+bytes of every table of `cast name build` do not change. A reader of layout 2
+also refuses a number column above `founds_at` that is not `.`, a number that
+is not a whole number from 1, and a number given twice at one level. A later
+build on a layout 2 table numbers a new founder one more than the largest
+number at its level.
+
 **Record** (JSON lines, one object per genome, in order-key order). Keys in this
 order, with no space between tokens:
 

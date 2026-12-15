@@ -48,9 +48,17 @@ const ANCHORS: usize = 3;
 
 const SNAPSHOT_MAGIC: &str = "#cast_snapshot\t1";
 const TABLE_MAGIC: &str = "#cast_founder_table\t1";
+/// Layout 2 of the founder table (issue 87): the number of each founder at each
+/// level where it founds is written in columns `n250` to `n0`, because after a
+/// migration across spec versions (record 0014) the numbers need not follow the
+/// row order. A table whose numbers follow the row order is written in layout 1.
+const TABLE_MAGIC_2: &str = "#cast_founder_table\t2";
 const SNAPSHOT_HEADER: &str = "accession\tfirst_public_date\tprofile_hash\tread_platform";
 const TABLE_HEADER: &str = "accession\tprofile_hash\tsnapshot_id\tfirst_public_date\tfounds_at\t\
                             f250\tf100\tf50\tf25\tf10\tf5\tf2\tf0\tlabel";
+const TABLE_HEADER_2: &str = "accession\tprofile_hash\tsnapshot_id\tfirst_public_date\tfounds_at\t\
+                              f250\tf100\tf50\tf25\tf10\tf5\tf2\tf0\t\
+                              n250\tn100\tn50\tn25\tn10\tn5\tn2\tn0\tlabel";
 
 /// Mask statement written into every record made by `build` (SPEC 7.2).
 pub const MASK_STATEMENT: &str =
@@ -149,6 +157,8 @@ pub enum NameError {
     Merged(String),
     #[error("query: {0}")]
     Query(String),
+    #[error("migrate: {0}")]
+    Migrate(String),
     /// An error found in one record of a records file.
     #[error("{}, line {line}: {source}", path.display())]
     InRecord {
@@ -254,6 +264,9 @@ pub struct FounderRow {
     pub founds_at: usize,
     /// Founder accession at each level of [`LADDER`]; its own from `founds_at` on.
     pub founders: [String; 8],
+    /// Its number at each level from `founds_at` on (SPEC 7.5); 0 above. Set
+    /// when the row enters the naming state, and read from the table.
+    pub numbers: [usize; 8],
     pub label: String,
 }
 
@@ -404,8 +417,24 @@ pub fn check_spec(what: impl Into<String>, found: &str) -> Result<(), NameError>
 /// Refuse a founder table of another spec version or of another species than
 /// `species` (when given), and a table with an unknown species code.
 pub fn check_table(table: &FounderTable, species: Option<&str>) -> Result<(), NameError> {
+    check_table_as(table, species, crate::SPEC_VERSION)
+}
+
+/// [`check_table`] against the spec version `version`: for `cast name
+/// migrate`, which reads the founder table of the version before (issue 87).
+pub(crate) fn check_table_as(
+    table: &FounderTable,
+    species: Option<&str>,
+    version: &str,
+) -> Result<(), NameError> {
     check_species(&table.species)?;
-    check_spec("founder table", &table.spec_version)?;
+    if table.spec_version != version {
+        return Err(NameError::SpecVersion {
+            what: "founder table".into(),
+            found: table.spec_version.clone(),
+            expected: version.to_string(),
+        });
+    }
     match species {
         Some(s) if s != table.species => Err(NameError::SpeciesMismatch {
             what: "founder table".into(),
@@ -589,7 +618,9 @@ pub fn read_founder_table(path: &Path) -> Result<FounderTable, NameError> {
         lines: &ls,
         at: 0,
     };
-    h.exact(TABLE_MAGIC)?;
+    // Layout 1 (numbers from the row order) or 2 (numbers written; issue 87).
+    let layout2 = ls.first().is_some_and(|(_, l)| l == TABLE_MAGIC_2);
+    h.exact(if layout2 { TABLE_MAGIC_2 } else { TABLE_MAGIC })?;
     let spec_version = h.value("spec_version")?;
     let species = h.value("species")?;
     let ladder = h.value("ladder")?;
@@ -615,14 +646,23 @@ pub fn read_founder_table(path: &Path) -> Result<FounderTable, NameError> {
     if snapshots.iter().collect::<HashSet<_>>().len() != snapshots.len() {
         return Err(h.bad(snap_line, "#snapshots names a snapshot twice"));
     }
-    h.exact(TABLE_HEADER)?;
+    h.exact(if layout2 {
+        TABLE_HEADER_2
+    } else {
+        TABLE_HEADER
+    })?;
+    let fields = if layout2 { 22 } else { 14 };
     // Row index of each accession, for the checks of the founder columns.
     let mut row_of: HashMap<String, usize> = HashMap::new();
     let mut rows = Vec::new();
+    // Layout 1: founders so far at each level, so the next number. Layout 2:
+    // the numbers used at each level, each once.
+    let mut count = [0usize; 8];
+    let mut used: HashSet<(usize, usize)> = HashSet::new();
     for (n, l) in &ls[h.at..] {
         let f: Vec<&str> = l.split('\t').collect();
-        if f.len() != 14 {
-            return Err(h.bad(*n, "expected 14 tab-separated fields"));
+        if f.len() != fields {
+            return Err(h.bad(*n, format!("expected {fields} tab-separated fields")));
         }
         let founds_at = LADDER
             .iter()
@@ -673,6 +713,33 @@ pub fn read_founder_table(path: &Path) -> Result<FounderTable, NameError> {
                 return Err(h.bad(*n, "rows are not in order-key order"));
             }
         }
+        let mut numbers = [0usize; 8];
+        for level in 0..LADDER.len() {
+            if layout2 {
+                let v = f[13 + level];
+                if level < founds_at {
+                    if v != "." {
+                        return Err(h.bad(*n, "a number column above founds_at must be ."));
+                    }
+                    continue;
+                }
+                let k: usize = v
+                    .parse()
+                    .ok()
+                    .filter(|&k: &usize| k > 0 && v == k.to_string())
+                    .ok_or_else(|| h.bad(*n, "a number must be a whole number from 1"))?;
+                if !used.insert((level, k)) {
+                    return Err(h.bad(
+                        *n,
+                        format!("number {k} at t{} is given twice", LADDER[level]),
+                    ));
+                }
+                numbers[level] = k;
+            } else if level >= founds_at {
+                count[level] += 1;
+                numbers[level] = count[level];
+            }
+        }
         rows.push(FounderRow {
             accession: f[0].to_string(),
             profile_hash: f[1].to_string(),
@@ -680,8 +747,17 @@ pub fn read_founder_table(path: &Path) -> Result<FounderTable, NameError> {
             first_public_date: f[3].to_string(),
             founds_at,
             founders,
-            label: f[13].to_string(),
+            numbers,
+            label: f[fields - 1].to_string(),
         });
+    }
+    // One table has one byte form: layout 2 only where layout 1 cannot
+    // hold the numbers.
+    if layout2 && numbers_follow_row_order(&rows) {
+        return Err(h.bad(
+            1,
+            "layout 2, but the numbers follow the row order: write the table in layout 1",
+        ));
     }
     Ok(FounderTable {
         spec_version,
@@ -712,29 +788,64 @@ pub(crate) fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), NameError> {
 }
 
 /// The founder table as text (record 0013).
+///
+/// Layout 1 when every number is the one the row order gives (so every table
+/// of `cast name build` keeps its bytes); otherwise layout 2, with the numbers
+/// written (issue 87).
 pub fn founder_table_text(t: &FounderTable) -> String {
+    let layout2 = !numbers_follow_row_order(&t.rows);
     let mut s = String::new();
-    writeln!(s, "{TABLE_MAGIC}").unwrap();
+    writeln!(s, "{}", if layout2 { TABLE_MAGIC_2 } else { TABLE_MAGIC }).unwrap();
     writeln!(s, "#spec_version\t{}", t.spec_version).unwrap();
     writeln!(s, "#species\t{}", t.species).unwrap();
     writeln!(s, "#ladder\t{}", ladder_text()).unwrap();
     writeln!(s, "#snapshots\t{}", t.snapshots.join(",")).unwrap();
-    writeln!(s, "{TABLE_HEADER}").unwrap();
+    writeln!(
+        s,
+        "{}",
+        if layout2 {
+            TABLE_HEADER_2
+        } else {
+            TABLE_HEADER
+        }
+    )
+    .unwrap();
     for r in &t.rows {
-        writeln!(
+        write!(
             s,
-            "{}\t{}\t{}\t{}\t{}\t{}\t{}",
+            "{}\t{}\t{}\t{}\t{}\t{}\t",
             r.accession,
             r.profile_hash,
             r.snapshot_id,
             r.first_public_date,
             LADDER[r.founds_at],
             r.founders.join("\t"),
-            r.label
         )
         .unwrap();
+        if layout2 {
+            for (level, k) in r.numbers.iter().enumerate() {
+                if level < r.founds_at {
+                    s.push_str(".\t");
+                } else {
+                    write!(s, "{k}\t").unwrap();
+                }
+            }
+        }
+        writeln!(s, "{}", r.label).unwrap();
     }
     s
+}
+
+/// The numbers of every row are the ones that layout 1 gives: at each level,
+/// the founders numbered 1, 2, ... in row order.
+fn numbers_follow_row_order(rows: &[FounderRow]) -> bool {
+    let mut count = [0usize; 8];
+    rows.iter().all(|r| {
+        (r.founds_at..LADDER.len()).all(|level| {
+            count[level] += 1;
+            r.numbers[level] == count[level]
+        })
+    })
 }
 
 /// Write a founder table (atomic).
@@ -891,10 +1002,10 @@ pub fn write_records(path: &Path, records: &[Record]) -> Result<(), NameError> {
 }
 
 /// A genome in processing order.
-struct Entry {
-    snapshot_index: usize,
-    snapshot_id: String,
-    genome: SnapshotGenome,
+pub(crate) struct Entry {
+    pub(crate) snapshot_index: usize,
+    pub(crate) snapshot_id: String,
+    pub(crate) genome: SnapshotGenome,
 }
 
 /// The state of the leader rule: the founders so far.
@@ -903,7 +1014,8 @@ pub(crate) struct State {
     /// (level index, parent founder accession) -> founder rows at that level in
     /// that parent, in order. The parent of level 0 is "".
     by_parent: HashMap<(usize, String), Vec<usize>>,
-    /// Founders so far at each level, across the species.
+    /// The largest number given so far at each level, across the species (the
+    /// count of founders, unless numbers were kept across a migration).
     count: [usize; 8],
     /// (level index, founder accession) -> its number at that level: founders of
     /// one level are numbered across the species in order (SnapperDB style; Ant,
@@ -912,7 +1024,7 @@ pub(crate) struct State {
 }
 
 impl State {
-    fn new() -> Self {
+    pub(crate) fn new() -> Self {
         Self {
             rows: Vec::new(),
             by_parent: HashMap::new(),
@@ -928,23 +1040,26 @@ impl State {
         };
         (level, parent)
     }
-    /// The state after a founder table, with the spec version and species of
-    /// the table checked ([`check_table`]), and every label checked against its
-    /// founder columns. `spec_version` is the one this build writes.
+    /// The state after a founder table, with the spec version (`spec_version`)
+    /// and species of the table checked ([`check_table_as`]), and every label
+    /// checked against its founder columns and numbers. `spec_version` is the
+    /// one the table was written with: this build's, except for the table
+    /// before a migration (issue 87).
     pub(crate) fn from_table(
         table: FounderTable,
         species: &str,
         spec_version: &str,
     ) -> Result<(Self, Vec<String>), NameError> {
-        check_table(&table, Some(species))?;
+        check_table_as(&table, Some(species), spec_version)?;
         let mut state = Self::new();
         for row in table.rows {
-            let (acc, label, founders) = (
+            let (acc, label, founders, numbers) = (
                 row.accession.clone(),
                 row.label.clone(),
                 row.founders.clone(),
+                row.numbers,
             );
-            state.add(row);
+            state.add_numbered(row, &|level| Some(numbers[level]));
             let want = state.label(species, spec_version, &founders);
             if label != want {
                 return Err(NameError::LabelMismatch {
@@ -956,18 +1071,32 @@ impl State {
         }
         Ok((state, table.snapshots))
     }
-    fn add(&mut self, row: FounderRow) {
+    /// Add a founder row. At each level where it founds, its number is
+    /// `kept(level)` where that gives one (a number read from a table, or kept
+    /// across a migration, record 0014 step 5), else the next free number at
+    /// that level: one more than the largest so far.
+    pub(crate) fn add_numbered(
+        &mut self,
+        mut row: FounderRow,
+        kept: &dyn Fn(usize) -> Option<usize>,
+    ) {
         let r = self.rows.len();
         for level in row.founds_at..LADDER.len() {
             self.by_parent
                 .entry(Self::parent_key(level, &row.founders))
                 .or_default()
                 .push(r);
-            self.count[level] += 1;
-            self.number
-                .insert((level, row.accession.clone()), self.count[level]);
+            let k = kept(level).unwrap_or(self.count[level] + 1);
+            self.count[level] = self.count[level].max(k);
+            row.numbers[level] = k;
+            self.number.insert((level, row.accession.clone()), k);
         }
         self.rows.push(row);
+    }
+    /// Make every new number at `level` larger than `largest` (a migration
+    /// keeps the numbers of the founders of the version before, record 0014).
+    pub(crate) fn reserve(&mut self, level: usize, largest: usize) {
+        self.count[level] = self.count[level].max(largest);
     }
     /// The label for a genome with these founders (SPEC 7.5).
     pub(crate) fn label(
@@ -1125,7 +1254,70 @@ pub fn build_flagged(
         )
     }
     entries.sort_by(|a, b| key(a).cmp(&key(b)));
+    let flagged = |acc: &str| mixed.contains(acc);
+    let leader =
+        |state: &State, _: &Entry, sites_g: usize, pair: &PairFn| -> Result<Naming, NameError> {
+            name_one(state, sites_g, pair)
+        };
+    name_entries(
+        Run {
+            species,
+            spec_version,
+            state,
+            ids,
+            earlier,
+            entries,
+        },
+        &flagged,
+        &leader,
+        &|_, _| None,
+        load,
+        res,
+    )
+}
 
+/// How a naming step reads the comparison of the genome being named with
+/// founder row `r`, and the site count of that founder.
+pub(crate) type PairFn<'a> = dyn Fn(usize) -> Result<(FilteredComparison, usize), NameError> + 'a;
+
+/// Steps 2 and 3 for one genome: the leader rule ([`name_one`]), or the
+/// migration rule of record 0014 (issue 87). Given the state, the genome, its
+/// site count and its comparisons with the founders.
+pub(crate) type NameFn<'a> =
+    dyn Fn(&State, &Entry, usize, &PairFn) -> Result<Naming, NameError> + 'a;
+
+/// What [`name_entries`] starts from: the state after the founders before,
+/// the snapshot IDs, every genome named before (order-key order), and the
+/// genomes to name (order-key order, every profile hash known).
+pub(crate) struct Run<'a> {
+    pub(crate) species: &'a str,
+    pub(crate) spec_version: String,
+    pub(crate) state: State,
+    pub(crate) ids: Vec<String>,
+    pub(crate) earlier: Vec<PublicGenome>,
+    pub(crate) entries: Vec<Entry>,
+}
+
+/// The distances and the naming of [`build_flagged`] (see there), with the
+/// naming step `name` and the numbers kept by `kept(accession, level)` (none
+/// for a build; the numbers of the version before for a migration, issue 87).
+/// `flagged(accession)`: the genome is flagged `mixed`.
+pub(crate) fn name_entries(
+    run: Run<'_>,
+    flagged: &dyn Fn(&str) -> bool,
+    name: &NameFn<'_>,
+    kept: &dyn Fn(&str, usize) -> Option<usize>,
+    load: &Loader<'_>,
+    res: Resources,
+) -> Result<(FounderTable, Vec<Record>), NameError> {
+    let Run {
+        species,
+        spec_version,
+        mut state,
+        ids,
+        mut earlier,
+        entries,
+    } = run;
     let params = FilterParams::default();
     let cx = Compare {
         load,
@@ -1206,11 +1398,11 @@ pub fn build_flagged(
                     })?;
                     Ok((dist[m][i], sites[i]))
                 };
-                name_one(&state, sites[gi], &pair)?
+                name(&state, e, sites[gi], &pair)?
             };
             // A genome flagged `mixed` is not eligible to found (record 0017):
             // it keeps the levels it joined and founds nowhere.
-            let flagged = mixed.contains(&g.accession);
+            let flagged = flagged(&g.accession);
             let joined = levels.len();
             if flagged {
                 // Below its cut it has no founder, but keeps its lists (Ant,
@@ -1245,15 +1437,19 @@ pub fn build_flagged(
                 l.within_t = w;
             }
             if let Some(at) = founds_at {
-                state.add(FounderRow {
-                    accession: g.accession.clone(),
-                    profile_hash: g.profile_hash.clone(),
-                    snapshot_id: e.snapshot_id.clone(),
-                    first_public_date: g.first_public_date.clone(),
-                    founds_at: at,
-                    founders: founders.clone(),
-                    label: String::new(),
-                });
+                state.add_numbered(
+                    FounderRow {
+                        accession: g.accession.clone(),
+                        profile_hash: g.profile_hash.clone(),
+                        snapshot_id: e.snapshot_id.clone(),
+                        first_public_date: g.first_public_date.clone(),
+                        founds_at: at,
+                        founders: founders.clone(),
+                        numbers: [0; 8],
+                        label: String::new(),
+                    },
+                    &|level| kept(&g.accession, level),
+                );
             }
             // All 8 levels unless the genome is flagged and would found.
             let joined = if flagged { joined } else { LADDER.len() };
@@ -1417,7 +1613,11 @@ fn compare_inside(
 /// order of `items`. Each thread takes the next item not yet taken. Each
 /// result depends on its item only, so neither the thread count nor the
 /// schedule can change the output.
-fn par_map<T: Sync, R: Send>(items: &[T], threads: usize, f: impl Fn(&T) -> R + Sync) -> Vec<R> {
+pub(crate) fn par_map<T: Sync, R: Send>(
+    items: &[T],
+    threads: usize,
+    f: impl Fn(&T) -> R + Sync,
+) -> Vec<R> {
     let threads = threads.max(1).min(items.len());
     if threads <= 1 {
         return items.iter().map(f).collect();
@@ -1517,6 +1717,97 @@ pub(crate) fn name_one(
     })
 }
 
+/// Steps 2 and 3 of the migration rule (record 0014, decision steps 2 and 3;
+/// issue 87) for a genome with `sites_g` sites, named under v2 against the
+/// v2 founders in `state`, from t250 down to the first level where it founds.
+///
+/// `old_founders` are its v1 founders (empty below the cut of a genome flagged
+/// `mixed`), `old_founds_at` the coarsest level where it founded under v1, and
+/// `band` the band h_t of each level. At each level:
+///
+/// 1. a genome that founded at this level under v1 founds here (a founder is
+///    never demoted);
+/// 2. else it keeps its v1 founder F if F is a founder of this level inside the
+///    genome's v2 parent cluster and the v2 filtered d to F is at most
+///    `t + h_t` (record 0014 step 2: d only; the genome passed the 90% rule on
+///    `n` against F under v1, and a fall in `n` between versions comes from the
+///    method, not from the isolates);
+/// 3. else the candidates of this level in the parent cluster are tried in
+///    order with strict `t` ([`name_one`]); if none passes, it founds here.
+///
+/// It does not change `state`.
+pub(crate) fn name_migrated(
+    state: &State,
+    sites_g: usize,
+    pair: &PairFn,
+    old_founders: &[String; 8],
+    old_founds_at: Option<usize>,
+    band: &[u64; 8],
+) -> Result<Naming, NameError> {
+    let mut founders: [String; 8] = Default::default();
+    let mut levels: Vec<RecordLevel> = Vec::with_capacity(LADDER.len());
+    let mut compared: Vec<(usize, FilteredComparison)> = Vec::new();
+    let mut seen: HashSet<usize> = HashSet::new();
+    let mut founds_at = None;
+    let mut look = |r: usize| -> Result<(FilteredComparison, usize), NameError> {
+        let (c, sites_f) = pair(r)?;
+        if seen.insert(r) {
+            compared.push((r, c));
+        }
+        Ok((c, sites_f))
+    };
+    for (level, &t) in LADDER.iter().enumerate() {
+        if old_founds_at.is_some_and(|at| level >= at) {
+            founds_at = Some(level);
+            break;
+        }
+        let key = State::parent_key(level, &founders);
+        let candidates = state.by_parent.get(&key).map_or(&[][..], Vec::as_slice);
+        let mut chosen = None;
+        let old = &old_founders[level];
+        if let Some(&r) = candidates
+            .iter()
+            .find(|&&r| !old.is_empty() && state.rows[r].accession == *old)
+        {
+            let (c, _) = look(r)?;
+            if c.filtered.d <= t + band[level] {
+                chosen = Some((r, c));
+            }
+        }
+        if chosen.is_none() {
+            for &r in candidates {
+                let (c, sites_f) = look(r)?;
+                if passes(&c, t, sites_g, sites_f) {
+                    chosen = Some((r, c));
+                    break;
+                }
+            }
+        }
+        match chosen {
+            Some((r, c)) => {
+                founders[level] = state.rows[r].accession.clone();
+                levels.push(RecordLevel {
+                    t,
+                    founder: state.rows[r].accession.clone(),
+                    founder_profile_hash: state.rows[r].profile_hash.clone(),
+                    comparison: c,
+                    within_t: Vec::new(),
+                });
+            }
+            None => {
+                founds_at = Some(level);
+                break;
+            }
+        }
+    }
+    Ok(Naming {
+        founders,
+        levels,
+        compared,
+        founds_at,
+    })
+}
+
 /// Genomes within `t` at every level (issue 64): every genome of `earlier`
 /// (in order-key order) that passes the rule of SPEC 7.3 step 3 at `t` against
 /// a genome with `sites_g` sites. `comps[i]` is the comparison of the genome
@@ -1589,6 +1880,59 @@ mod tests {
     #[test]
     fn json_escapes() {
         assert_eq!(json_str("a\"b\\c\n"), "\"a\\\"b\\\\c\\u000a\"");
+    }
+
+    /// Issue 87: numbers kept across a migration need not follow the row
+    /// order. Such a table is written in layout 2, reads back to the same
+    /// rows, and a new founder gets one more than the largest number.
+    #[test]
+    fn layout_2_keeps_numbers_and_next_is_free() {
+        let row = |acc: &str| FounderRow {
+            accession: acc.to_string(),
+            profile_hash: "0".repeat(64),
+            snapshot_id: "S1".to_string(),
+            first_public_date: "2020-01-01".to_string(),
+            founds_at: 0,
+            founders: std::array::from_fn(|_| acc.to_string()),
+            numbers: [0; 8],
+            label: String::new(),
+        };
+        let mut state = State::new();
+        state.add_numbered(row("TEST_A.1"), &|_| Some(1));
+        state.add_numbered(row("TEST_B.1"), &|_| Some(3));
+        state.add_numbered(row("TEST_C.1"), &|_| None);
+        assert_eq!(state.rows[2].numbers, [4; 8]);
+        state.reserve(7, 9);
+        state.add_numbered(row("TEST_D.1"), &|_| None);
+        assert_eq!(state.rows[3].numbers, [5, 5, 5, 5, 5, 5, 5, 10]);
+        for r in 0..state.rows.len() {
+            let f = state.rows[r].founders.clone();
+            state.rows[r].label = state.label("TST", "cast:1-dev.1", &f);
+        }
+        let table = FounderTable {
+            spec_version: "cast:1-dev.1".to_string(),
+            species: "TST".to_string(),
+            snapshots: vec!["S1".to_string()],
+            rows: state.rows.clone(),
+        };
+        let text = founder_table_text(&table);
+        assert!(text.starts_with("#cast_founder_table\t2\n"));
+        let dir = std::env::temp_dir().join(format!("cast_layout2_{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("t.tsv");
+        std::fs::write(&path, &text).unwrap();
+        let back = read_founder_table(&path).unwrap();
+        assert_eq!(back, table);
+        let (again, _) = State::from_table(back, "TST", "cast:1-dev.1").unwrap();
+        assert_eq!(again.count, [5, 5, 5, 5, 5, 5, 5, 10]);
+        // A number given twice at one level is refused.
+        std::fs::write(
+            &path,
+            text.replace("\t3\t3\t3\t3\t3\t3\t3\t3\t", "\t1\t1\t1\t1\t1\t1\t1\t1\t"),
+        )
+        .unwrap();
+        assert!(read_founder_table(&path).is_err());
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

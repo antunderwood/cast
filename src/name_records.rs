@@ -112,6 +112,17 @@ pub fn read_public_records(
     paths: &[PathBuf],
     table: &FounderTable,
 ) -> Result<Vec<PublicGenome>, NameError> {
+    read_public_records_as(paths, table, crate::SPEC_VERSION)
+}
+
+/// [`read_public_records`], with records of the spec version `version`: for
+/// `cast name migrate`, which reads the records of the version before (issue
+/// 87).
+pub(crate) fn read_public_records_as(
+    paths: &[PathBuf],
+    table: &FounderTable,
+    version: &str,
+) -> Result<Vec<PublicGenome>, NameError> {
     let snap_index: HashMap<&str, usize> = table
         .snapshots
         .iter()
@@ -141,7 +152,13 @@ pub fn read_public_records(
             let accession = json_string(&v, "accession").map_err(bad)?;
             let what = format!("record of {accession}");
             let spec = json_string(&v, "spec_version").map_err(bad)?;
-            check_spec(what.clone(), &spec).map_err(at)?;
+            if spec != version {
+                return Err(at(NameError::SpecVersion {
+                    what,
+                    found: spec,
+                    expected: version.to_string(),
+                }));
+            }
             let species = json_string(&v, "species").map_err(bad)?;
             if species != table.species {
                 return Err(at(NameError::SpeciesMismatch {
