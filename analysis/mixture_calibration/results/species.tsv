@@ -1,0 +1,5 @@
+species	set	n	min	q50	q90	q95	q99	max	median_depth	over_25	over_50	over_75	over_100
+kpneumoniae	conc	31	0.4	24.9	38.6	40.7	44.0	45.3	44	15	0	0	0
+mtb	conc	46	0.5	30.2	84.6	115.9	346.4	479.9	48	26	8	6	4
+senterica	phe+uk	771	7.5	26.1	36.7	40.7	58.7	437.8	51	446	14	2	2
+spneumoniae	conc	58	11.8	96.3	155.5	203.1	479.6	795.8	73	56	49	42	25

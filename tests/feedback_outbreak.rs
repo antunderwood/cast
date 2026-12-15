@@ -825,6 +825,11 @@ fn bad_mask_reports_are_refused() {
             "mixed_positions must be a whole number",
         ),
         (
+            "bases",
+            good.replace("\ncast:1-dev.1\t60000\t", "\ncast:1-dev.1\t59999\t"),
+            "positions_tested is above bases",
+        ),
+        (
             "magic",
             good.replace("#cast_mask_report\t1", "#cast_mask\t1"),
             "#cast_mask_report",
@@ -891,21 +896,8 @@ fn bad_mask_reports_are_refused() {
         err.contains("no mask report <accession>.mask.tsv for TEST_M.1, TEST_C.1"),
         "{err}"
     );
-    // A species whose mixture limit is not yet set (SAL: every real species
-    // today) is refused with --mask-reports.
-    let mut args = vec!["name", "build", "--species", "SAL", "--snapshots"];
-    args.extend(snaps.iter().map(|p| s(p)));
-    args.extend(["--profiles", s(mixed_profiles()), "-o", s(&t)]);
-    let reports = mixed_dir().join("mask_reports");
-    args.extend(["--records", s(&r), "--mask-reports", s(&reports)]);
-    let o = run(&args);
-    assert!(!o.status.success());
-    let err = String::from_utf8_lossy(&o.stderr);
-    assert!(
-        err.contains("mixture limit for species SAL is not yet set"),
-        "{err}"
-    );
-    assert!(!t.exists() && !r.exists(), "nothing written");
+    // The SAL limit (75) and the refusal of a species with no limit are
+    // checked in name_records' unit tests: the snapshots here are TST.
 }
 
 /// A copy of tests/test-files/outbreak/mixed/mask_reports (a report for each
@@ -2788,4 +2780,32 @@ fn calibrate_flags_are_refused_together() {
         assert!(!o.status.success() && err.contains(why), "{i}: {err}");
         assert!(!d.join("v2.jsonl").exists(), "{i}");
     }
+}
+
+/// Low read support (record 0017, issue 84): a genome with fewer than half of
+/// its bases tested is flagged `mixed`, with no mixed position. Exactly half
+/// is not flagged. The report's own flag column is not used.
+#[test]
+fn low_read_support_is_flagged_mixed() {
+    let set_bases = |dir: &Path, g: &str, bases: u64| {
+        let p = dir.join(format!("{}.mask.tsv", acc(g)));
+        let text = fs::read_to_string(&p).unwrap();
+        let mut lines: Vec<String> = text.lines().map(String::from).collect();
+        let mut row: Vec<String> = lines[2].split('\t').map(String::from).collect();
+        // Column 2 is `bases`; positions_tested stays 60,000.
+        row[1] = bases.to_string();
+        lines[2] = row.join("\t");
+        fs::write(&p, lines.join("\n") + "\n").unwrap();
+    };
+    let d = full_reports("low_support_reports");
+    set_bases(&d, "C", 120_001); // 60,000 x 2 < 120,001: flagged
+    set_bases(&d, "D", 120_000); // exactly half: not flagged
+    let (_, r, _) = name_build("low_support", &with_m(), &["--mask-reports", s(&d)]);
+    assert!(
+        record_of(&r, &acc("C")).contains("\"flags\":[\"mixed\"]"),
+        "{}",
+        record_of(&r, &acc("C"))
+    );
+    assert!(!record_of(&r, &acc("D")).contains("\"flags\""));
+    assert!(record_of(&r, &acc("M")).contains("\"flags\":[\"mixed\"]"));
 }
