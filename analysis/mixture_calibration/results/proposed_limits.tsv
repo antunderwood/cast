@@ -1,0 +1,5 @@
+species	limit_per_mb	real_n	real_low_support	real_tested_n	real_over_limit	real_over_limit_acc	far_mixes_p_ge_0.20_counted	far_mixes_p_ge_0.30_counted	far_mix_min_per_mb_d_minor_le_10	close_mixes_counted
+senterica	75	771	1	770	2	GCA_008879725.1,GCA_009328915.1	9/9	6/6	164.3	0/18
+mtb	100	46	3	43	2	GCA_001997905.1,GCA_001998065.1	8/9	6/6	110.0	0/18
+kpneumoniae	100	31	0	31	0	-	9/9	6/6	437.7	0/18
+spneumoniae	300	58	1	57	0	-	9/9	6/6	826.9	0/18
