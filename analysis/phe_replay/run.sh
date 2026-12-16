@@ -5,7 +5,8 @@
 #   WORK_DIR holds phe.tsv (phe_table.py), castp/<asm_acc>.castp and
 #   snapshots/ (snapshots.py). Each step is skipped when its output exists,
 #   so a stopped run goes on from the last finished month.
-# Environment: MAX_PROFILES (default 70), THREADS (default 4).
+# Environment: MAX_PROFILES (default 70), THREADS (default 4), MASK_REPORTS
+# (folder of `cast mask` reports, passed as --mask-reports; default: none).
 set -euo pipefail
 export LC_ALL=C
 root="$(cd "$(dirname "$0")/../.." && pwd)"
@@ -16,6 +17,7 @@ exec 9> "$work/run.lock"
 flock -n 9 || { echo "another run holds $work/run.lock" >&2; exit 1; }
 cargo build --quiet --release --locked --manifest-path "$root/Cargo.toml"
 opts=(--species SAL --profiles "$work/castp" --threads "${THREADS:-4}" --max-profiles-in-memory "${MAX_PROFILES:-70}")
+[[ -n ${MASK_REPORTS:-} ]] && opts+=(--mask-reports "$MASK_REPORTS")
 mkdir -p "$work/inc" "$work/merged" "$work/time"
 prev=""
 recs=()
