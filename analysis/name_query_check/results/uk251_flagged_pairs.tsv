@@ -1,0 +1,16 @@
+a	b	d_filtered	n	relations_up_to_t25
+GCA_006981705.1	GCA_009328915.1	22	4143252	listed_within_t
+GCA_007173075.1	GCA_008879725.1	20	4520318	listed_within_t
+GCA_007592345.1	GCA_008879725.1	12	4540436	listed_within_t
+GCA_007895115.1	GCA_008879725.1	12	4537278	listed_within_t
+GCA_008334565.1	GCA_008879725.1	12	4536440	listed_within_t
+GCA_008624835.1	GCA_008879725.1	5	4537326	listed_within_t,listed_within_t,listed_within_t
+GCA_008879725.1	GCA_009058005.1	0	4510063	listed_within_t,listed_within_t,listed_within_t,listed_within_t,listed_within_t
+GCA_008879725.1	GCA_009063505.1	25	4484366	listed_within_t
+GCA_008879725.1	GCA_009096845.1	24	4536232	listed_within_t
+GCA_008879725.1	GCA_009125985.1	7	4524291	listed_within_t,listed_within_t
+GCA_008879725.1	GCA_011150535.1	13	4541429	listed_within_t
+GCA_008879725.1	GCA_014271065.1	19	4421881	listed_within_t
+GCA_009142305.1	GCA_009328915.1	17	4087319	listed_within_t
+GCA_009328915.1	GCA_014739155.1	9	3980308	listed_within_t,listed_within_t
+GCA_009328915.1	GCA_015297705.1	14	4043034	listed_within_t

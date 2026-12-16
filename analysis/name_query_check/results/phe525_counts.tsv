@@ -1,0 +1,52 @@
+#genomes	525
+#flagged_mixed	0
+#dist_pairs	137550
+#pairs_failing_n_rule_at_any_d	2
+#record_d_equals_dist_d	89125
+#smallest_shared_fraction_within_t5	0.9489
+#smallest_shared_fraction_within_t2	0.9489
+#query_rows_listed_within_t	10176
+#query_rows_merged_group	96688
+#query_rows_query	4200
+#query_rows_same_cluster	868018
+check	t	pairs	missed
+listed	250	89125	0
+listed	100	75549	0
+listed	50	74311	0
+listed	25	74307	0
+listed	10	46308	0
+listed	5	39036	0
+listed	2	16287	0
+listed	0	6535	0
+same_cluster	250	89199	0
+same_cluster	100	75275	0
+same_cluster	50	74308	0
+same_cluster	25	74307	0
+same_cluster	10	46961	0
+same_cluster	5	40624	0
+same_cluster	2	26973	0
+same_cluster	0	6362	0
+dist_within_t	250	89125	0
+dist_within_t	100	75549	0
+dist_within_t	50	74311	0
+dist_within_t	25	74307	0
+dist_within_t	10	46308	0
+dist_within_t	5	39036	0
+dist_within_t	2	16287	0
+dist_within_t	0	6535	0
+dist_within_t_fails_n_rule	250	0	NA
+dist_within_t_fails_n_rule	100	0	NA
+dist_within_t_fails_n_rule	50	0	NA
+dist_within_t_fails_n_rule	25	0	NA
+dist_within_t_fails_n_rule	10	0	NA
+dist_within_t_fails_n_rule	5	0	NA
+dist_within_t_fails_n_rule	2	0	NA
+dist_within_t_fails_n_rule	0	0	NA
+query_rows	250	181177	NA
+query_rows	100	156761	NA
+query_rows	50	149913	NA
+query_rows	25	149139	NA
+query_rows	10	149139	NA
+query_rows	5	94425	NA
+query_rows	2	83799	NA
+query_rows	0	14729	NA
