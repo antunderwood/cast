@@ -577,6 +577,19 @@ fn merged_view_matches_hand_derivation() {
         .map(|&(t, f, n, g, gn)| (t, acc(f), n, acc(g), gn))
         .collect();
     assert_eq!(moved, want, "merged groups");
+    // Issue 102, by hand: each of the 4 joins that makes a bridge (t50: A and
+    // F; t25: F and G) gives 1 to each of its two clusters; every other row
+    // has 0.
+    let marked: Vec<(String, String, String)> = rows
+        .iter()
+        .filter(|r| r[5] != "0")
+        .map(|r| (r[0].to_string(), r[1].to_string(), r[5].to_string()))
+        .collect();
+    let want: Vec<(String, String, String)> = [(50, "A"), (50, "F"), (25, "F"), (25, "G")]
+        .iter()
+        .map(|&(t, g)| (t.to_string(), acc(g), "1".to_string()))
+        .collect();
+    assert_eq!(marked, want, "bridge_joins");
     assert_eq!(
         text,
         read(&Path::new(ROOT).join("tests/expected/m4/merged_view.tsv")),
@@ -629,6 +642,9 @@ fn merged_view_matches_hand_derivation() {
                 bridge.to_string(),
                 acc(g),
                 ng.to_string(),
+                // Issue 102: both sides of each join hold one genome (G and
+                // F), so both are bridge genomes, sorted.
+                "TEST_F.1,TEST_G.1".to_string(),
             ]
         })
         .collect();
@@ -1131,4 +1147,58 @@ fn spoken_forms_printed_and_checked() {
     assert!(!out.status.success(), "a misheard level is refused");
     let err = String::from_utf8_lossy(&out.stderr);
     assert!(err.contains("wrong check digit"), "{err}");
+}
+
+/// Issue 102, tests/test-files/m4-bridge/README.md: four genomes X, Y, Z, W
+/// with d(X,Y) 10, d(X,Z) 5, d(Y,Z) 5, d(Y,W) 1, d(Z,W) 4, d(X,W) 9. At t5 Z
+/// (in X's cluster) is 5 from Y (founder of the other cluster) and W (in Y's
+/// cluster) is 4 from Z: 2 links, one genome on the X side (Z), two on the Y
+/// side (Y and W). A bridge held by Z alone, at t5 only.
+#[test]
+fn bridge_at_t5_is_marked_with_its_genome() {
+    let d = out_dir("bridge_t5");
+    let bdir = Path::new(ROOT).join("tests/test-files/m4-bridge");
+    let profs = d.join("profiles");
+    fs::create_dir_all(&profs).unwrap();
+    for g in ["X", "Y", "Z", "W"] {
+        let fa = bdir.join(format!("BR_{g}.fa.gz"));
+        let out = profs.join(format!("BR_{g}.1.castp"));
+        cast(&["profile", s(&fa), "-o", s(&out)]);
+    }
+    let (table, records) = (d.join("table.tsv"), d.join("records.jsonl"));
+    cast(&[
+        "name",
+        "build",
+        "--species",
+        "TST",
+        "--snapshots",
+        s(&bdir.join("S1.tsv")),
+        "--profiles",
+        s(&profs),
+        "-o",
+        s(&table),
+        "--records",
+        s(&records),
+    ]);
+    let (view, _, joins) = merged_all("bridge_t5_merged", &table, &[&records]);
+    // One join, at t5: X (cluster) and Y, 2 links, 1 and 2 genomes, a bridge
+    // held by Z. No join at any other level, so no bridge at t2.
+    let rows = tsv_rows(&joins);
+    assert_eq!(rows.len(), 1, "{joins}");
+    let r = &rows[0];
+    assert_eq!(r[0], "5");
+    assert_eq!((r[1].as_str(), r[3].as_str()), ("BR_X.1", "BR_Y.1"));
+    assert_eq!(&r[5..9], ["2", "1", "2", "bridge"]);
+    assert_eq!(r[11], "BR_Z.1", "bridge_genomes");
+    // bridge_joins: 1 for X and for Y at t5, 0 for every other row.
+    let marked: Vec<(String, String, String)> = tsv_rows(&view)
+        .into_iter()
+        .filter(|r| r[5] != "0")
+        .map(|r| (r[0].clone(), r[1].clone(), r[5].clone()))
+        .collect();
+    let want = ["BR_X.1", "BR_Y.1"].map(|g| ("5".to_string(), g.to_string(), "1".to_string()));
+    assert_eq!(marked, want, "bridge_joins");
+    assert!(view.contains("a bridge hangs on one genome"), "header note");
+    assert!(view.starts_with("#cast_merged_view\t2\n"));
+    assert!(joins.starts_with("#cast_merged_joins\t2\n"));
 }

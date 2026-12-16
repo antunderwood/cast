@@ -327,12 +327,15 @@ enum NameCommand {
     /// every earlier genome within t listed in its record (union-find). A
     /// cluster is named by its founder and its number at that level; a group by
     /// its earliest founder in the order key. Labels do not change. Writes one
-    /// row per founder per level: t, founder, number, group, group_number. With
+    /// row per founder per level: t, founder, number, group, group_number,
+    /// bridge_joins (the bridge joins the cluster is one side of). With
     /// --groups and --joins, also writes a chaining report: per group, the
     /// clusters, the genomes and the longest chain (joins on a shortest path
     /// between two clusters, counted in joins, not SNPs); per join, the links
-    /// that hold it, the genomes on each side of those links, and "bridge" if
-    /// one side has exactly one genome. The output does not depend on the
+    /// that hold it, the genomes on each side of those links, "bridge" if one
+    /// side has exactly one genome, and bridge_genomes (that genome, or both
+    /// if both sides have one). A bridge needs a direct comparison of reads
+    /// before an outbreak call (SPEC 7.9). The output does not depend on the
     /// order of the records. Records of `cast name assign` may be given too.
     /// Prints the number of genomes listed in a within_t list without a record
     /// of their own (listed_without_record): above 0, the records are not

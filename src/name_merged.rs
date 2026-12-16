@@ -37,13 +37,17 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
-const MERGED_MAGIC: &str = "#cast_merged_view\t1";
-const MERGED_HEADER: &str = "t\tfounder\tnumber\tgroup\tgroup_number";
+const MERGED_MAGIC: &str = "#cast_merged_view\t2";
+const MERGED_HEADER: &str = "t\tfounder\tnumber\tgroup\tgroup_number\tbridge_joins";
+/// One line under the header of the merged view (issue 101, SPEC 7.9).
+const BRIDGE_NOTE: &str = "#note\ta bridge hangs on one genome; a close mixed culture can make \
+                           one; confirm by a direct comparison of reads before an outbreak call \
+                           (SPEC 7.9, 7.7)";
 const GROUPS_MAGIC: &str = "#cast_merged_groups\t1";
 const GROUPS_HEADER: &str = "t\tgroup\tgroup_number\tclusters\tgenomes\tlongest_chain";
-const JOINS_MAGIC: &str = "#cast_merged_joins\t1";
+const JOINS_MAGIC: &str = "#cast_merged_joins\t2";
 const JOINS_HEADER: &str = "t\tcluster_a\tnumber_a\tcluster_b\tnumber_b\tlinks\tgenomes_a\t\
-                            genomes_b\tbridge\tgroup\tgroup_number";
+                            genomes_b\tbridge\tgroup\tgroup_number\tbridge_genomes";
 
 /// A genome named in a record: accession and profile hash.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -103,6 +107,9 @@ pub struct MergedRow {
     /// The earliest founder of the group, and its number.
     pub group: String,
     pub group_number: usize,
+    /// Joins made, at this level, that make a bridge and that this cluster
+    /// is one side of (issue 101).
+    pub bridge_joins: usize,
 }
 
 /// One group of the chaining report.
@@ -147,6 +154,10 @@ pub struct JoinRow {
     /// (the text writes `NA`).
     pub group: String,
     pub group_number: usize,
+    /// The genome that holds the bridge: the one genome on the side that has
+    /// one; both, sorted, if both sides have one. Empty for a join that is no
+    /// bridge, and for a join not made (issue 101).
+    pub bridge_genomes: Vec<String>,
 }
 
 impl JoinRow {
@@ -405,6 +416,14 @@ pub fn merge(table: FounderTable, records: &[RecordLinks]) -> Result<Merged, Nam
                 parent[ra.max(rb)] = ra.min(rb);
             }
         }
+        // Bridge joins per cluster: joins made with one genome on a side.
+        let mut bridge_joins = vec![0usize; n];
+        for (&(a, b), j) in &joins {
+            if j.a.len() == 1 || j.b.len() == 1 {
+                bridge_joins[a] += 1;
+                bridge_joins[b] += 1;
+            }
+        }
         for &r in &members {
             let g = find(&mut parent, r);
             out.view.push(MergedRow {
@@ -413,6 +432,7 @@ pub fn merge(table: FounderTable, records: &[RecordLinks]) -> Result<Merged, Nam
                 number: number[r],
                 group: state.rows[g].accession.clone(),
                 group_number: number[g],
+                bridge_joins: bridge_joins[r],
             });
         }
         // Chaining report.
@@ -450,6 +470,17 @@ pub fn merge(table: FounderTable, records: &[RecordLinks]) -> Result<Merged, Nam
             .collect();
         for (&(a, b), &(j, joined)) in &rows {
             let g = find(&mut parent, a);
+            // The genome on a side that has exactly one; both if both do.
+            let mut bridge_genomes: Vec<String> = Vec::new();
+            if joined {
+                if j.a.len() == 1 {
+                    bridge_genomes.extend(j.a.iter().map(|x| x.to_string()));
+                }
+                if j.b.len() == 1 {
+                    bridge_genomes.extend(j.b.iter().map(|x| x.to_string()));
+                }
+                bridge_genomes.sort();
+            }
             out.joins.push(JoinRow {
                 t,
                 cluster_a: state.rows[a].accession.clone(),
@@ -467,6 +498,7 @@ pub fn merge(table: FounderTable, records: &[RecordLinks]) -> Result<Merged, Nam
                     .collect(),
                 group: state.rows[g].accession.clone(),
                 group_number: number[g],
+                bridge_genomes,
             });
         }
     }
@@ -543,12 +575,13 @@ pub fn merged_text(
     rows: &[MergedRow],
 ) -> String {
     let mut s = header(MERGED_MAGIC, spec_version, species, snapshots);
+    writeln!(s, "{BRIDGE_NOTE}").unwrap();
     writeln!(s, "{MERGED_HEADER}").unwrap();
     for r in rows {
         writeln!(
             s,
-            "{}\t{}\t{}\t{}\t{}",
-            r.t, r.founder, r.number, r.group, r.group_number
+            "{}\t{}\t{}\t{}\t{}\t{}",
+            r.t, r.founder, r.number, r.group, r.group_number, r.bridge_joins
         )
         .unwrap();
     }
@@ -595,7 +628,7 @@ pub fn joins_text(
         };
         writeln!(
             s,
-            "{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{bridge}\t{group}\t{number}",
+            "{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{bridge}\t{group}\t{number}\t{genomes}",
             r.t,
             r.cluster_a,
             r.number_a,
@@ -604,6 +637,11 @@ pub fn joins_text(
             r.links,
             r.genomes_a,
             r.genomes_b,
+            genomes = if r.bridge_genomes.is_empty() {
+                "-".to_string()
+            } else {
+                r.bridge_genomes.join(",")
+            },
         )
         .unwrap();
     }
@@ -878,6 +916,8 @@ mod tests {
             .map(|j| (j.t, j.links, j.genomes_a, j.genomes_b, j.joined))
             .collect();
         assert_eq!(j, [(50, 1, 1, 1, true)]);
+        // Issue 102: X1 (side A) and F (side F) each hold the one link.
+        assert_eq!(both.joins[0].bridge_genomes, ["TEST_F.1", "X1"]);
         let g: Vec<_> = both
             .view
             .iter()
@@ -892,9 +932,16 @@ mod tests {
             .map(|j| (j.t, j.links, j.genomes_a, j.genomes_b, j.joined))
             .collect();
         assert_eq!(j, [(50, 1, 1, 1, false)]);
+        assert!(
+            alone.joins[0].bridge_genomes.is_empty(),
+            "not made: no mark"
+        );
+        assert!(alone.view.iter().all(|r| r.bridge_joins == 0));
         let text = joins_text("v", "TST", &[], &alone.joins);
         assert!(
-            text.ends_with("\n50\tTEST_A.1\t1\tTEST_F.1\t4\t1\t1\t1\tmixed-not-joined\tNA\tNA\n"),
+            text.ends_with(
+                "\n50\tTEST_A.1\t1\tTEST_F.1\t4\t1\t1\t1\tmixed-not-joined\tNA\tNA\t-\n"
+            ),
             "{text}"
         );
         assert!(alone
@@ -929,6 +976,8 @@ mod tests {
             .map(|j| (j.t, j.links, j.genomes_a, j.genomes_b, j.bridge()))
             .collect();
         assert_eq!(j, [(50, 2, 1, 2, true)]);
+        // Issue 102: X1 holds both links alone; F and Y1 are two on a side.
+        assert_eq!(one.joins[0].bridge_genomes, ["X1"]);
         assert_eq!(one.unrecorded, 2, "F and Y1 have no record here");
         // X1 lists F and X2 lists Y1: 2 links, 2 genomes on each side: not a
         // bridge.
@@ -943,9 +992,10 @@ mod tests {
             .map(|j| (j.t, j.links, j.genomes_a, j.genomes_b, j.bridge()))
             .collect();
         assert_eq!(j, [(50, 2, 2, 2, false)]);
+        assert!(two.joins[0].bridge_genomes.is_empty());
         let text = joins_text("v", "TST", &[], &two.joins);
         assert!(
-            text.ends_with("\n50\tTEST_A.1\t1\tTEST_F.1\t4\t2\t2\t2\t-\tTEST_A.1\t1\n"),
+            text.ends_with("\n50\tTEST_A.1\t1\tTEST_F.1\t4\t2\t2\t2\t-\tTEST_A.1\t1\t-\n"),
             "{text}"
         );
     }
