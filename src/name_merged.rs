@@ -40,7 +40,8 @@ use std::path::{Path, PathBuf};
 const MERGED_MAGIC: &str = "#cast_merged_view\t2";
 const MERGED_HEADER: &str = "t\tfounder\tnumber\tgroup\tgroup_number\tbridge_joins";
 /// One line under the header of the merged view (issue 101, SPEC 7.9).
-const BRIDGE_NOTE: &str = "#note\ta bridge hangs on one genome; a close mixed culture can make \
+pub(crate) const BRIDGE_NOTE: &str =
+    "#note\ta bridge hangs on one genome; a close mixed culture can make \
                            one; confirm by a direct comparison of reads before an outbreak call \
                            (SPEC 7.9, 7.7)";
 const GROUPS_MAGIC: &str = "#cast_merged_groups\t1";
