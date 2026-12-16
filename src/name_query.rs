@@ -40,13 +40,13 @@ use crate::name::{
 };
 use crate::name_merged::{links_of, merge, Merged, RecordLinks, Source};
 use crate::name_records::{json_list, json_string, json_u64, read_json_lines, record_flags, Json};
-use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
-const QUERY_MAGIC: &str = "#cast_query\t1";
+const QUERY_MAGIC: &str = "#cast_query\t2";
 const QUERY_HEADER: &str = "t\taccession\tlabel\trelation\td_filtered\td_unfiltered\t\
-                            n_before_filter\tn_after_filter\tpath\tflags";
+                            n_before_filter\tn_after_filter\tpath\tflags\tconfirm";
 /// The note in the header of every query output (spec issue 81, rule 2).
 pub const QUERY_NOTE: &str = "candidates only; confirm by direct d (SPEC 7.7)";
 /// What the query does not search, in the header of every output (review of
@@ -115,6 +115,11 @@ pub struct QueryRow {
     /// Flags of the genome (record 0013): from its record, and `mixed` where
     /// an entry of a list says so.
     pub flags: Vec<String>,
+    /// The row needs a direct comparison of reads before an outbreak call
+    /// (issue 103, spec issue 101 section 3.2 item 3): a bridge join is on
+    /// its path, or the genome of the row or the genome asked about holds a
+    /// bridge at this level.
+    pub confirm: bool,
 }
 
 /// The answer to a query.
@@ -510,6 +515,24 @@ pub(crate) fn query(
     for v in adj.values_mut() {
         v.sort();
     }
+    // Bridges (issue 103): per join made, whether one genome holds it; per
+    // level, the genomes that hold a bridge, and per cluster those of the
+    // joins that touch it.
+    let mut join_is_bridge: HashMap<(u64, &str, &str), bool> = HashMap::new();
+    let mut bridge_genomes_at: HashMap<u64, HashSet<&str>> = HashMap::new();
+    let mut bridge_genomes_of: HashMap<(u64, &str), HashSet<&str>> = HashMap::new();
+    for j in merged.joins.iter().filter(|j| j.joined) {
+        let b = !j.bridge_genomes.is_empty();
+        join_is_bridge.insert((j.t, &j.cluster_a, &j.cluster_b), b);
+        join_is_bridge.insert((j.t, &j.cluster_b, &j.cluster_a), b);
+        for g in &j.bridge_genomes {
+            bridge_genomes_at.entry(j.t).or_default().insert(g);
+            for c in [&j.cluster_a, &j.cluster_b] {
+                bridge_genomes_of.entry((j.t, c)).or_default().insert(g);
+            }
+        }
+    }
+    let no_genomes: HashSet<&str> = HashSet::new();
 
     // The query: genome or cluster at each level.
     let (query_acc, label_founders) = match target {
@@ -564,6 +587,7 @@ pub(crate) fn query(
                     distance: None,
                     path: None,
                     flags: g.flags.iter().cloned().collect(),
+                    confirm: bridge_genomes_at.get(&t).is_some_and(|s| s.contains(a)),
                 });
                 g.cluster[level].as_ref().map(|(c, _)| c.clone())
             }
@@ -579,6 +603,8 @@ pub(crate) fn query(
         };
         // The clusters of the merged group, with a shortest path to each.
         let mut paths: HashMap<&str, Vec<String>> = HashMap::new();
+        // Whether a join on the path to each cluster is a bridge.
+        let mut path_bridge: HashMap<&str, bool> = HashMap::new();
         if let Some(c) = &cluster {
             let start = merged
                 .view
@@ -589,6 +615,7 @@ pub(crate) fn query(
                     qerr(format!("{c} is not a founder at t{t} in the founder table"))
                 })?;
             paths.insert(start, Vec::new());
+            path_bridge.insert(start, false);
             let mut queue = VecDeque::from([start]);
             while let Some(x) = queue.pop_front() {
                 for &(_, y) in adj.get(&(t, x)).map(Vec::as_slice).unwrap_or(&[]) {
@@ -597,6 +624,7 @@ pub(crate) fn query(
                         let mut p = paths[x].clone();
                         p.extend([gx.to_string(), gy.to_string()]);
                         paths.insert(y, p);
+                        path_bridge.insert(y, path_bridge[x] || join_is_bridge[&(t, x, y)]);
                         queue.push_back(y);
                     }
                 }
@@ -605,6 +633,12 @@ pub(crate) fn query(
                 .keys()
                 .all(|k| group_of[&(t, *k)] == group_of[&(t, start)]));
         }
+        // Genomes that hold a bridge at a join touching the cluster asked
+        // about.
+        let touching = cluster
+            .as_deref()
+            .and_then(|c| bridge_genomes_of.get(&(t, c)))
+            .unwrap_or(&no_genomes);
         // Genomes listed with the query (accession), or with a member of the
         // cluster (label; the closest member, then the first in order).
         let mut mine: BTreeMap<&str, (PairDistance, Option<&str>)> = BTreeMap::new();
@@ -658,6 +692,13 @@ pub(crate) fn query(
                 continue;
             };
             let distance = mine.get(acc.as_str()).map(|(d, _)| *d);
+            let confirm = match relation {
+                Relation::MergedGroup => gc.is_some_and(|c| path_bridge[c]),
+                _ => {
+                    touching.contains(acc.as_str())
+                        || query_acc.is_some_and(|a| touching.contains(a))
+                }
+            };
             rows.push(QueryRow {
                 t,
                 accession: acc.clone(),
@@ -666,6 +707,7 @@ pub(crate) fn query(
                 distance,
                 path,
                 flags: g.flags.iter().cloned().collect(),
+                confirm,
             });
         }
     }
@@ -725,6 +767,7 @@ pub(crate) fn query_text(
     writeln!(s, "#species\t{}", table.species).unwrap();
     writeln!(s, "#snapshots\t{}", table.snapshots.join(",")).unwrap();
     writeln!(s, "#note\t{QUERY_NOTE}").unwrap();
+    writeln!(s, "{}", crate::name_merged::BRIDGE_NOTE).unwrap();
     writeln!(s, "#not_searched\t{QUERY_NOT_SEARCHED}").unwrap();
     writeln!(s, "#d\t{QUERY_D_NOTE}").unwrap();
     writeln!(s, "#query\t{kind}\t{what}").unwrap();
@@ -752,11 +795,12 @@ pub(crate) fn query_text(
         };
         writeln!(
             s,
-            "{}\t{}\t{}\t{}\t{df}\t{du}\t{nb}\t{nf}\t{path}\t{flags}",
+            "{}\t{}\t{}\t{}\t{df}\t{du}\t{nb}\t{nf}\t{path}\t{flags}\t{confirm}",
             r.t,
             r.accession,
             r.label.clone().unwrap_or_else(na),
             r.relation.as_str(),
+            confirm = if r.confirm { "bridge" } else { "-" },
         )
         .unwrap();
     }

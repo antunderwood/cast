@@ -593,7 +593,15 @@ SNPs (a distant reference) can fail the gate; that is the intended result.
   that hold it and the genomes on each side. A join is a **bridge** when one
   side has exactly one genome, because one genome can hold two or more links.
   The longest chain counts joins between clusters, not SNPs. The report does
-  not give the SNP span of a group. A group can grow and merge as records are
+  not give the SNP span of a group. The mark is carried to every output that
+  shows a link through the merged view: the joins file has `bridge_genomes`
+  (the genome that holds the bridge; both if both sides have one), the merged
+  view has `bridge_joins` (bridge joins of each cluster), and `cast name
+  query` has `confirm` (`bridge` or `-`: a bridge join on the path of a
+  `merged_group` row, or the genome of the row, or the genome asked about,
+  holds a bridge at that level; a query by label has no genome asked about).
+  The same rule applies at every level of the ladder, so coarse levels can
+  mark many bridges. Distances, labels, joins and groups do not change. A group can grow and merge as records are
   added, so a group name is not a stable label.
 - A private isolate has no list at the level where it would found, so it is
   no bridge there. A genome flagged `mixed` (7.2) is never a bridge: a mixed
@@ -607,6 +615,8 @@ SNPs (a distant reference) can fail the gate; that is the intended result.
   mix was 0 to 2 SNPs from both strains. Such a genome can bridge two clusters up to
   about 33 SNPs apart at t2 or t5 in the merged view. A bridge (one genome on one
   side) needs a direct comparison of reads before it is used for an outbreak call.
+  The `bridge_genomes`, `bridge_joins` and `confirm` columns show where a
+  single genome carries a link; they do not detect a close mixed culture.
 - Each new genome is compared with every earlier genome to fill its lists
   (7.4). For `N` genomes, a build makes `N(N-1)/2` comparisons between
   genomes. A record lists up to all earlier genomes at each level, so the size

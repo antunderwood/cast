@@ -1441,7 +1441,7 @@ fn query_rows(text: &str) -> Vec<(u64, String, String, String, String)> {
         .into_iter()
         .map(|l| {
             let f: Vec<&str> = l.split('\t').collect();
-            assert_eq!(f.len(), 10, "{l}");
+            assert_eq!(f.len(), 11, "{l}");
             (
                 f[0].parse().unwrap(),
                 f[1].to_string(),
@@ -1551,7 +1551,7 @@ fn query_finds_every_listed_pair() {
 fn query_by_accession_matches_hand_results() {
     let (table, records) = m4_names();
     let out = name_query("query_i", table, &[records], &["--accession", "TEST_I.1"]);
-    assert!(out.starts_with("#cast_query\t1\n"), "{out}");
+    assert!(out.starts_with("#cast_query\t2\n"), "{out}");
     assert!(
         out.contains("\n#note\tcandidates only; confirm by direct d (SPEC 7.7)\n"),
         "{out}"
@@ -1561,14 +1561,14 @@ fn query_by_accession_matches_hand_results() {
         "{out}"
     );
     let want = "t\taccession\tlabel\trelation\td_filtered\td_unfiltered\tn_before_filter\t\
-                n_after_filter\tpath\tflags\n\
-                5\tTEST_I.1\tTST1-L1:3.3.3.3.8\tquery\tNA\tNA\tNA\tNA\tNA\t-\n\
-                5\tTEST_C.1\tTST1-L1:3.3.3.3.3\tsame_cluster\t1\t1\t59940\t59940\tNA\t-\n\
-                5\tTEST_D.1\tTST1-L1:3.3.3.4.4\tsame_cluster\t5\t5\t59820\t59820\tNA\t-\n\
-                5\tTEST_H.1\tTST1-L1:3.3.3.3.8\tsame_cluster\t0\t0\t59970\t59970\tNA\t-\n\
-                2\tTEST_I.1\tTST1-L1:3.3.3.3.8\tquery\tNA\tNA\tNA\tNA\tNA\t-\n\
-                2\tTEST_C.1\tTST1-L1:3.3.3.3.3\tsame_cluster\t1\t1\t59940\t59940\tNA\t-\n\
-                2\tTEST_H.1\tTST1-L1:3.3.3.3.8\tsame_cluster\t0\t0\t59970\t59970\tNA\t-\n";
+                n_after_filter\tpath\tflags\tconfirm\n\
+                5\tTEST_I.1\tTST1-L1:3.3.3.3.8\tquery\tNA\tNA\tNA\tNA\tNA\t-\t-\n\
+                5\tTEST_C.1\tTST1-L1:3.3.3.3.3\tsame_cluster\t1\t1\t59940\t59940\tNA\t-\t-\n\
+                5\tTEST_D.1\tTST1-L1:3.3.3.4.4\tsame_cluster\t5\t5\t59820\t59820\tNA\t-\t-\n\
+                5\tTEST_H.1\tTST1-L1:3.3.3.3.8\tsame_cluster\t0\t0\t59970\t59970\tNA\t-\t-\n\
+                2\tTEST_I.1\tTST1-L1:3.3.3.3.8\tquery\tNA\tNA\tNA\tNA\tNA\t-\t-\n\
+                2\tTEST_C.1\tTST1-L1:3.3.3.3.3\tsame_cluster\t1\t1\t59940\t59940\tNA\t-\t-\n\
+                2\tTEST_H.1\tTST1-L1:3.3.3.3.8\tsame_cluster\t0\t0\t59970\t59970\tNA\t-\t-\n";
     assert!(out.ends_with(&format!("\n{want}")), "{out}");
 
     // F at t50: G lists F (15), and the join A-F that G-F holds puts all of
@@ -1595,7 +1595,7 @@ fn query_by_accession_matches_hand_results() {
     );
     assert!(
         out.contains(
-            "\n50\tTEST_G.1\tTST1-L1:6.6.6.7.7\tlisted_within_t\t15\t15\t59520\t59520\tNA\t-\n"
+            "\n50\tTEST_G.1\tTST1-L1:6.6.6.7.7\tlisted_within_t\t15\t15\t59520\t59520\tNA\t-\tbridge\n"
         ),
         "{out}"
     );
@@ -1626,7 +1626,7 @@ fn query_by_accession_matches_hand_results() {
     // `cast dist`), so a swap of two columns fails here.
     assert!(
         out.contains(
-            "\n50\tTEST_A.1\tTST1-L1:1.1.1.1.1\tsame_cluster\t3\t23\t59489\t57481\tNA\t-\n"
+            "\n50\tTEST_A.1\tTST1-L1:1.1.1.1.1\tsame_cluster\t3\t23\t59489\t57481\tNA\t-\t-\n"
         ),
         "{out}"
     );
@@ -1843,7 +1843,7 @@ fn query_with_mixed_genome() {
         ]
     );
     assert!(
-        out.contains("\n5\tTEST_M.1\tTST1-L1:1.1.1\tquery\tNA\tNA\tNA\tNA\tNA\tmixed\n"),
+        out.contains("\n5\tTEST_M.1\tTST1-L1:1.1.1\tquery\tNA\tNA\tNA\tNA\tNA\tmixed\t-\n"),
         "{out}"
     );
     // B at t5: M lists B, so M is a candidate, flagged; A's cluster is not
@@ -1863,7 +1863,7 @@ fn query_with_mixed_genome() {
     );
     assert!(
         out.contains(
-            "\n5\tTEST_M.1\tTST1-L1:1.1.1\tlisted_within_t\t0\t0\t47252\t47252\tNA\tmixed\n"
+            "\n5\tTEST_M.1\tTST1-L1:1.1.1\tlisted_within_t\t0\t0\t47252\t47252\tNA\tmixed\t-\n"
         ),
         "{out}"
     );
@@ -2810,4 +2810,173 @@ fn low_read_support_is_flagged_mixed() {
     );
     assert!(!record_of(&r, &acc("D")).contains("\"flags\""));
     assert!(record_of(&r, &acc("M")).contains("\"flags\":[\"mixed\"]"));
+}
+
+// ---------------------------------------------------------------------------
+// Issue 103: the `confirm` column of `cast name query` (spec issue 101,
+// section 3.2 item 3). Expected values are the hand derivations in
+// tests/test-files/m4/README.md ("Genomes within t and the merged view": the
+// bridge joins A-F at t50 and F-G at t25, genomes G and F) and in
+// tests/test-files/m4-bridge/README.md (X, Y, Z, W: a bridge at t5 held by Z).
+
+/// (accession, relation, confirm) of the rows of a query, at one level.
+fn confirm_rows(text: &str) -> Vec<(String, String, String)> {
+    body(text)
+        .into_iter()
+        .map(|l| {
+            let f: Vec<&str> = l.split('\t').collect();
+            (f[1].to_string(), f[3].to_string(), f[10].to_string())
+        })
+        .collect()
+}
+
+fn crow(a: &str, relation: &str, confirm: &str) -> (String, String, String) {
+    (a.into(), relation.into(), confirm.into())
+}
+
+#[test]
+fn query_marks_bridge_rows_in_m4() {
+    let (table, records) = m4_names();
+    let q = |test: &str, extra: &[&str]| name_query(test, table, &[records], extra);
+    // The header carries the bridge note and the new column.
+    let out = q("confirm_f", &["--accession", "TEST_F.1", "--levels", "50"]);
+    assert!(out.starts_with("#cast_query\t2\n"), "{out}");
+    assert!(
+        out.contains(
+            "\n#note\ta bridge hangs on one genome; a close mixed culture can make one; \
+             confirm by a direct comparison of reads before an outbreak call (SPEC 7.9, 7.7)\n"
+        ),
+        "{out}"
+    );
+    assert!(out.contains("\tpath\tflags\tconfirm\n"), "{out}");
+    // F at t50: F and G hold the bridge of join A-F, and every path crosses
+    // it, so every row is a bridge.
+    let mut want = vec![
+        crow("TEST_F.1", "query", "bridge"),
+        crow("TEST_G.1", "listed_within_t", "bridge"),
+    ];
+    want.extend(["A", "C", "D", "H", "I", "J"].map(|g| crow(&acc(g), "merged_group", "bridge")));
+    assert_eq!(confirm_rows(&out), want);
+    // J at t50: J holds no bridge. G (same cluster, holds the bridge) and F
+    // (path crosses the bridge) are marked; A, C, D, H, I are not.
+    let out = q("confirm_j", &["--accession", "TEST_J.1", "--levels", "50"]);
+    assert_eq!(
+        confirm_rows(&out),
+        [
+            crow("TEST_J.1", "query", "-"),
+            crow("TEST_A.1", "same_cluster", "-"),
+            crow("TEST_C.1", "same_cluster", "-"),
+            crow("TEST_D.1", "same_cluster", "-"),
+            crow("TEST_G.1", "same_cluster", "bridge"),
+            crow("TEST_H.1", "same_cluster", "-"),
+            crow("TEST_I.1", "same_cluster", "-"),
+            crow("TEST_F.1", "merged_group", "bridge"),
+        ]
+    );
+    // I at t5 and t2: no join at these levels, so no row is marked.
+    let out = q("confirm_i", &["--accession", "TEST_I.1"]);
+    assert!(confirm_rows(&out).iter().all(|r| r.2 == "-"), "{out}");
+    // By label (F's cluster at t100 and t50): t100 has no join; t50 marks
+    // F, G and the merged group.
+    let out = q(
+        "confirm_label",
+        &["--label", "TST1-L4", "--levels", "100,50"],
+    );
+    let marks: Vec<(String, String)> = body(&out)
+        .into_iter()
+        .map(|l| {
+            let f: Vec<&str> = l.split('\t').collect();
+            (f[0].to_string(), f[10].to_string())
+        })
+        .collect();
+    assert!(
+        marks.iter().all(|(t, c)| (t == "50") == (c == "bridge")),
+        "{out}"
+    );
+    assert!(
+        marks.iter().filter(|(t, _)| t == "50").count() == 8,
+        "{out}"
+    );
+}
+
+/// The bridge set at t5: the join of X and Y is held by Z alone.
+#[test]
+fn query_marks_bridge_held_by_one_genome() {
+    let d = tmp("confirm_bridge_set");
+    let bdir = Path::new(ROOT).join("tests/test-files/m4-bridge");
+    let profs = d.join("profiles");
+    fs::create_dir_all(&profs).unwrap();
+    for g in ["X", "Y", "Z", "W"] {
+        let fa = bdir.join(format!("BR_{g}.fa.gz"));
+        ok(&[
+            "profile",
+            s(&fa),
+            "-o",
+            s(&profs.join(format!("BR_{g}.1.castp"))),
+        ]);
+    }
+    let (table, records) = (d.join("table.tsv"), d.join("records.jsonl"));
+    ok(&[
+        "name",
+        "build",
+        "--species",
+        "TST",
+        "--snapshots",
+        s(&bdir.join("S1.tsv")),
+        "--profiles",
+        s(&profs),
+        "-o",
+        s(&table),
+        "--records",
+        s(&records),
+    ]);
+    let ask = |g: &str, level: &str| {
+        let acc = format!("BR_{g}.1");
+        let out = name_query(
+            &format!("confirm_bridge_{g}_{level}"),
+            &table,
+            &[&records],
+            &["--accession", &acc, "--levels", level],
+        );
+        confirm_rows(&out)
+    };
+    // X: Z (same cluster, holds the bridge), then Y and W across it (rows
+    // in order of first public date: X, Y, Z, W).
+    assert_eq!(
+        ask("X", "5"),
+        [
+            crow("BR_X.1", "query", "-"),
+            crow("BR_Z.1", "same_cluster", "bridge"),
+            crow("BR_Y.1", "merged_group", "bridge"),
+            crow("BR_W.1", "merged_group", "bridge"),
+        ]
+    );
+    // Y: W (same cluster, no bridge), Z (lists Y, holds the bridge), X
+    // across the bridge.
+    assert_eq!(
+        ask("Y", "5"),
+        [
+            crow("BR_Y.1", "query", "-"),
+            crow("BR_W.1", "same_cluster", "-"),
+            crow("BR_Z.1", "listed_within_t", "bridge"),
+            crow("BR_X.1", "merged_group", "bridge"),
+        ]
+    );
+    // Z holds the bridge: every row is marked, whatever its relation.
+    let z = ask("Z", "5");
+    assert_eq!(z[0], crow("BR_Z.1", "query", "bridge"));
+    assert!(z.iter().all(|r| r.2 == "bridge"), "{z:?}");
+    // W holds nothing: Z (listed) and X (across the bridge) are marked, Y
+    // (same cluster) is not.
+    assert_eq!(
+        ask("W", "5"),
+        [
+            crow("BR_W.1", "query", "-"),
+            crow("BR_Y.1", "same_cluster", "-"),
+            crow("BR_Z.1", "listed_within_t", "bridge"),
+            crow("BR_X.1", "merged_group", "bridge"),
+        ]
+    );
+    // t2: no join, no mark.
+    assert!(ask("W", "2").iter().all(|r| r.2 == "-"));
 }
