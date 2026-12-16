@@ -416,7 +416,7 @@ const UNFLAGGED_LABELS: [(&str, &str); 6] = [
 ];
 
 /// The joins that M alone would hold: A (1) and B (2), one link M-B, at t250 to t5.
-const NOT_JOINED: &str = "TEST_A.1\t1\tTEST_B.1\t2\t1\t1\t1\tmixed-not-joined\tNA\tNA";
+const NOT_JOINED: &str = "TEST_A.1\t1\tTEST_B.1\t2\t1\t1\t1\tmixed-not-joined\tNA\tNA\t-";
 
 fn mixed_dir() -> PathBuf {
     files().join("mixed")
@@ -741,7 +741,9 @@ fn unflagged_mixed_genome_founds_and_bridges() {
     assert!(!record_of(&records, "TEST_M.1").contains("\"flags\""));
     let (_, _, joins) = name_merged("mixed_unflagged_merged", &table, &[&records]);
     for t in [250, 100, 50, 25, 10, 5] {
-        let want = format!("{t}\tTEST_A.1\t1\tTEST_B.1\t2\t1\t1\t1\tbridge\tTEST_A.1\t1");
+        let want = format!(
+            "{t}\tTEST_A.1\t1\tTEST_B.1\t2\t1\t1\t1\tbridge\tTEST_A.1\t1\tTEST_B.1,TEST_M.1"
+        );
         assert!(body(&joins).contains(&want.as_str()), "{t}:\n{joins}");
     }
 }
@@ -798,12 +800,12 @@ fn mixed_private_isolate_never_bridges() {
     }
     // At t2 and t0 PRIV_MIX is in J's cluster (number 8 at t2, 9 at t0).
     for (t, j) in [(2, 8), (0, 9)] {
-        let want = format!("{t}\tTEST_B.1\t2\tTEST_J.1\t{j}\t1\t1\t1\tmixed-not-joined\tNA\tNA");
+        let want = format!("{t}\tTEST_B.1\t2\tTEST_J.1\t{j}\t1\t1\t1\tmixed-not-joined\tNA\tNA\t-");
         assert!(rows.contains(&want.as_str()), "{t}:\n{joins}");
     }
     assert_eq!(rows.len(), body(&joins0).len() + 8);
     let (_, _, joins) = name_merged("mixed_assign_plain", &table, &[&records, &plain]);
-    let want = "50\tTEST_A.1\t1\tTEST_B.1\t2\t1\t1\t1\tbridge\tTEST_A.1\t1";
+    let want = "50\tTEST_A.1\t1\tTEST_B.1\t2\t1\t1\t1\tbridge\tTEST_A.1\t1\tPRIV_MIX,TEST_B.1";
     assert!(body(&joins).contains(&want), "{joins}");
 }
 
@@ -1398,7 +1400,7 @@ fn merged_view_without_the_flagged_record_never_bridges() {
     let stripped = d.join("bx_stripped.jsonl");
     fs::write(&stripped, bx.replace(",\"mixed\":true", "")).unwrap();
     let (_, _, joins) = name_merged("bx_merged_stripped", &table, &[&public, &stripped]);
-    let want = "50\tTEST_A.1\t1\tTEST_B.1\t2\t1\t1\t1\tbridge\tTEST_A.1\t1";
+    let want = "50\tTEST_A.1\t1\tTEST_B.1\t2\t1\t1\t1\tbridge\tTEST_A.1\t1\tPRIV_BX,TEST_M.1";
     assert!(body(&joins).contains(&want), "{joins}");
 }
 
