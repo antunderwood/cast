@@ -158,3 +158,73 @@ with the set in front.
 - The profiles are about 75 MB each, so `cast dist` cannot hold a set at once.
   `dist_blocks.py` cuts the set into blocks of 20 and keeps each block's output,
   so a stopped run goes on from where it stopped.
+
+## A lab that holds only part of the records (issue #100)
+
+Date: 2026-12-17. Follow-up of #93 and #86, part of #81. Script: `partial.py`.
+Counts: `results/*_partial_counts.tsv` (set, level, class), `*_partial_headers.tsv`,
+`*_partial_lost.tsv.gz` (every lost pair). The sets are the masked PHE 525 and
+UK 251 genomes of `data/phe525-uk251-masked`, rebuilt with `run_set.sh`; the
+full-record check of #93 passes again on the rebuild (0 missed on PHE 525).
+
+### What this means for outbreak calls
+
+1. **A pair is listed in the record of the later genome only** (SPEC 7.4). A lab
+   that holds the record of the later genome of a pair never loses it. A lab that
+   holds the record of the earlier genome and not the later one loses it, and
+   nothing in the query output shows that. In outbreak terms: a lab that holds an
+   old isolate learns about its later relatives only from the records of those
+   relatives. A lab with stale records, which lacks the newest genomes of an
+   outbreak, sees an outbreak that has stopped growing.
+2. **Counts.** The partial lab queries every genome it holds, at all 8 levels. A
+   pair is counted when `cast dist` puts it within t and it passes the 90% rule of
+   SPEC 7.3 (PHE 525: 89,125 pairs at t250 down to 6,535 at t0; UK 251: 9,896 down
+   to 35). Pairs where the lab holds both genomes, or the later genome only, are
+   never lost: 0 lost in all 5 partial sets of both sets, at every level. All loss
+   is in pairs where the lab holds the earlier genome only (lost of pairs in that
+   class):
+
+| PHE 525, lab holds | t250 | t100 | t50 | t25 | t10 | t5 | t2 | t0 |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| random 50% of genomes | 0 of 20673 | 14 of 17636 | 366 of 17473 | 366 of 17473 | 157 of 10466 | 149 of 8635 | 170 of 3910 | 115 of 1412 |
+| random 25% | 1 of 17185 | 394 of 14586 | 388 of 14427 | 388 of 14427 | 254 of 8879 | 169 of 7366 | 132 of 2844 | 71 of 1048 |
+| earliest third by date | 4 of 32541 | 38 of 26744 | 0 of 26216 | 0 of 26215 | 0 of 17614 | 0 of 16013 | 638 of 3763 | 1276 of 1339 |
+| middle third | 9962 of 22315 | 9961 of 18916 | 9960 of 18758 | 9960 of 18758 | 5282 of 9753 | 4186 of 6915 | 2143 of 2810 | 513 of 513 |
+| latest third | 0 of 2913 | 316 of 2686 | 869 of 2686 | 869 of 2686 | 424 of 1080 | 151 of 297 | 89 of 124 | 16 of 16 |
+
+| UK 251, lab holds | t250 | t100 | t50 | t25 | t10 | t5 | t2 | t0 |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| random 50% of genomes | 82 of 2295 | 61 of 853 | 60 of 145 | 27 of 79 | 12 of 31 | 10 of 19 | 8 of 12 | 8 of 9 |
+| random 25% | 40 of 1540 | 31 of 532 | 17 of 69 | 11 of 46 | 9 of 24 | 8 of 14 | 7 of 13 | 6 of 7 |
+| earliest third by date | 523 of 4491 | 310 of 1776 | 103 of 239 | 32 of 117 | 5 of 35 | 1 of 10 | 0 of 4 | 0 of 0 |
+| middle third | 212 of 2141 | 104 of 612 | 18 of 67 | 9 of 27 | 6 of 12 | 6 of 9 | 6 of 9 | 2 of 2 |
+| latest third | none | none | none | none | none | none | none | none |
+
+3. **Why not everything is lost.** The founder table is public and complete, and
+   it gives the cluster of every founder at every level. A lost pair is still
+   seen as `same_cluster` or `merged_group` when the later genome is a founder
+   (or sits in a cluster named by a held record). The lost pairs are those whose
+   later genome is no founder and is named in no record the lab holds. Many pairs
+   stay visible this way, but not all: with a middle third of the dates the lab
+   loses 45% of the pairs at t250 to t25 (9,962 of 22,315 at t250), 4,186 of
+   6,915 at t5, 2,143 of 2,810 at t2 and all 513 at t0 (PHE).
+4. **The loss is silent.** For a lost pair the query gives no row and no count.
+   `#listed_without_record` is 0 in the example of the test and is high for a lab
+   that holds later genomes only (the case where nothing is lost). Only
+   `#founders_without_record` above 0 shows that some record of the run is
+   missing, and it says nothing about which pair. So the output now carries
+   `#records_read` (the number of records read) and the `#not_searched` line
+   says that a pair is in the record of the later genome only. A lab compares
+   `#records_read` with the number of published records. SPEC 7.9 says the same
+   and tells a lab to read every record published after its genomes.
+
+### Limits
+
+- The sets are one dominant outbreak year (PHE 525) and a spread of clusters (UK
+  251). Windows and random samples are one draw each (seed 100, `partial.py`).
+- The lab holds the full public founder table. A lab without it loses more.
+- A private isolate of the lab is later than every public genome, so its own
+  record lists every public genome within t. This check covers public genomes
+  that the lab holds as records, not private isolates.
+- Counts are pairs at one level each, so one pair counts at each level at which
+  it is within t.

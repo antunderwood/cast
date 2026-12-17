@@ -2980,3 +2980,100 @@ fn query_marks_bridge_held_by_one_genome() {
     // t2: no join, no mark.
     assert!(ask("W", "2").iter().all(|r| r.2 == "-"));
 }
+
+/// Records of a file as lines, without those of the accessions given.
+fn records_without(src: &Path, test: &str, drop: &[&str]) -> PathBuf {
+    let out = tmp(test).join("records.jsonl");
+    let kept: String = fs::read_to_string(src)
+        .unwrap()
+        .lines()
+        .filter(|l| {
+            let a = json_field(l, "accession").trim_matches('"').to_string();
+            !drop.contains(&a.as_str())
+        })
+        .map(|l| format!("{l}\n"))
+        .collect();
+    fs::write(&out, kept).unwrap();
+    out
+}
+
+/// Issue 100: a pair is in the record of the later genome only. A lab that
+/// holds the record of the earlier genome and not the later one gets no row
+/// and no sign of the loss; a lab that holds the later one only still gets the
+/// pair, with the earlier genome counted in `listed_without_record`. The header
+/// says so and gives the number of records read.
+#[test]
+fn query_with_a_missing_record_loses_the_pair_silently() {
+    let d = tmp("partial_set");
+    let bdir = Path::new(ROOT).join("tests/test-files/m4-bridge");
+    let profs = d.join("profiles");
+    fs::create_dir_all(&profs).unwrap();
+    for g in ["X", "Y", "Z", "W"] {
+        let fa = bdir.join(format!("BR_{g}.fa.gz"));
+        ok(&[
+            "profile",
+            s(&fa),
+            "-o",
+            s(&profs.join(format!("BR_{g}.1.castp"))),
+        ]);
+    }
+    let (table, records) = (d.join("table.tsv"), d.join("records.jsonl"));
+    let (table, records) = (&table, &records);
+    ok(&[
+        "name",
+        "build",
+        "--species",
+        "TST",
+        "--snapshots",
+        s(&bdir.join("S1.tsv")),
+        "--profiles",
+        s(&profs),
+        "-o",
+        s(table),
+        "--records",
+        s(records),
+    ]);
+    let all = fs::read_to_string(records).unwrap();
+    let n = all.lines().count();
+    // Z lists Y at t5 (5 SNPs) and no other record lists Z; Z is in the
+    // table under no founder row (README of m4-bridge). Z is the later genome
+    // of the pair, Y the earlier.
+    let (l, e, t) = ("BR_Z.1".to_string(), "BR_Y.1".to_string(), 5u64);
+    let ask = |test: &str, recs: &Path, who: &str| {
+        name_query(
+            test,
+            table,
+            &[recs],
+            &["--accession", who, "--levels", &t.to_string()],
+        )
+    };
+    let has = |out: &str, g: &str| query_rows(out).iter().any(|r| r.1 == g);
+    // Every record held: E returns L.
+    let full = ask("partial_full", records, &e);
+    assert!(has(&full, &l), "{full}");
+    assert!(full.contains(&format!("\n#records_read\t{n}\n")), "{full}");
+    // The record of L missing: E's query has no row for L and no sign of the
+    // loss in the counts.
+    let no_l = records_without(records, "partial_no_l", &[&l, "BR_W.1"]);
+    let out = ask("partial_no_l_q", &no_l, &e);
+    assert!(!has(&out, &l), "{out}");
+    assert!(
+        out.contains(&format!("\n#records_read\t{}\n", n - 2)),
+        "{out}"
+    );
+    assert!(out.contains("\n#listed_without_record\t0\n"), "{out}");
+    // The record of E missing: L's query still has E, and the header counts it.
+    let no_e = records_without(records, "partial_no_e", &[&e]);
+    let out = ask("partial_no_e_q", &no_e, &l);
+    assert!(has(&out, &e), "{out}");
+    assert!(
+        out.contains(&format!("\n#records_read\t{}\n", n - 1)),
+        "{out}"
+    );
+    assert!(!out.contains("\n#listed_without_record\t0\n"), "{out}");
+    // The header tells the lab what a missing record hides.
+    assert!(
+        out.contains("A pair is in the record of the later genome only (SPEC 7.4)"),
+        "{out}"
+    );
+}
