@@ -1,0 +1,6 @@
+set	genomes_held	listed_without_record_total	founders_without_record
+random50	262	66548	129
+random25	131	48601	196
+window_early	175	44100	168
+window_mid	175	23450	216
+window_late	175	60900	132

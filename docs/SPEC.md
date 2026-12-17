@@ -603,6 +603,17 @@ SNPs (a distant reference) can fail the gate; that is the intended result.
   The same rule applies at every level of the ladder, so coarse levels can
   mark many bridges. Distances, labels, joins and groups do not change. A group can grow and merge as records are
   added, so a group name is not a stable label.
+- A pair is in the record of the later genome only (7.4). A lab that holds the
+  record of an earlier genome and not the record of a later genome that is within
+  `t` of it loses the pair, and `cast name query` shows no row and no count for
+  it. A pair is never lost when the lab holds the later genome's record. In 5
+  partial sets of PHE 525 and of UK 251 (issue 100, `analysis/name_query_check`),
+  0 pairs were lost where the lab held the later genome, and up to 45% of the
+  pairs at t250 to t25 and all 513 pairs at t0 (PHE 525) where it held the
+  earlier genome only (a window of dates in the middle of the set). The founder table, which is complete, keeps many pairs
+  visible at coarse levels. A lab MUST read every record published after the
+  genomes it holds, and SHOULD compare the `#records_read` line of the query with
+  the number of published records.
 - A private isolate has no list at the level where it would found, so it is
   no bridge there. A genome flagged `mixed` (7.2) is never a bridge: a mixed
   culture can match two lineages, because the mask removes the positions where

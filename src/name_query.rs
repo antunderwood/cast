@@ -53,7 +53,9 @@ pub const QUERY_NOTE: &str = "candidates only; confirm by direct d (SPEC 7.7)";
 /// issue 86): a genome absent from the output carries no claim.
 pub const QUERY_NOT_SEARCHED: &str = "absence is no claim. Not searched: pairs that share \
     under 90% of the smaller profile's sites (in no list, SPEC 7.3); pairs of two private \
-    isolates of different labs (SPEC 7.9); levels not answered; genomes without records";
+    isolates of different labs (SPEC 7.9); levels not answered; genomes without records. A pair is \
+    in the record of the later genome only (SPEC 7.4), so a lab that does not hold the record of \
+    a later genome gets no sign of its pairs with the genomes it holds (SPEC 7.9, issue 100)";
 /// What `d` means in the output.
 pub const QUERY_D_NOTE: &str = "d and n are given only where a record lists the pair within t; \
     a same_cluster or merged_group row with d NA can be more than t apart (SPEC 7.9)";
@@ -133,6 +135,11 @@ pub struct QueryResult {
     /// Levels asked that the query cannot answer: finer than a cut label, or
     /// levels a private record does not have (where it would found).
     pub not_answered: Vec<u64>,
+    /// Records read (public and private). The lab compares it with the number
+    /// of records published: a pair is in the record of the later genome only
+    /// (SPEC 7.4), so a missing record hides pairs and nothing else shows it
+    /// (issue 100).
+    pub records_read: usize,
     /// Genomes listed in a `within_t` list without a record of their own
     /// (above 0, the records are not complete).
     pub unrecorded: usize,
@@ -731,6 +738,7 @@ pub(crate) fn query(
     Ok(QueryResult {
         rows,
         not_answered,
+        records_read: links.len(),
         unrecorded: merged.unrecorded,
         founders_without_record: table
             .rows
@@ -773,6 +781,7 @@ pub(crate) fn query_text(
     writeln!(s, "#query\t{kind}\t{what}").unwrap();
     writeln!(s, "#levels\t{}", join(levels)).unwrap();
     writeln!(s, "#levels_not_answered\t{}", join(&q.not_answered)).unwrap();
+    writeln!(s, "#records_read\t{}", q.records_read).unwrap();
     writeln!(s, "#listed_without_record\t{}", q.unrecorded).unwrap();
     writeln!(s, "#founders_without_record\t{}", q.founders_without_record).unwrap();
     writeln!(s, "{QUERY_HEADER}").unwrap();
