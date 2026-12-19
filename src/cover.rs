@@ -535,11 +535,11 @@ pub fn check_char(digits: &str) -> char {
 
 fn path_head(t: &Table, a: &Address, levels: usize) -> String {
     let mut head = String::new();
-    for li in 0..levels.min(a.primary.len()) {
+    for (li, prim) in a.primary.iter().take(levels).enumerate() {
         if li > 0 {
             head.push('.');
         }
-        let o = a.primary[li].and_then(|p| t.ordinal(li, p)).unwrap_or(0);
+        let o = prim.and_then(|p| t.ordinal(li, p)).unwrap_or(0);
         write!(head, "{o}").expect("write to String");
     }
     head
