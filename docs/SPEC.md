@@ -714,6 +714,10 @@ at least:
 - sketch reproducibility, bit for bit, from the same profile;
 - name convergence: the same snapshot in any input order yields the same labels, and
   a later snapshot never changes a label already given;
+- single-copy before the mask (record 0007): a genome with a two-copy repeat, three
+  bases of one copy masked, has no site of the other copy, and masking the other
+  copy instead gives profiles that agree at every shared site
+  (`tests/mask_order.rs`);
 
 This suite is the real deliverable of the spec. Without it, two implementations will
 diverge silently and the whole premise fails.
