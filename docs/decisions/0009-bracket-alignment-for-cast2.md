@@ -34,7 +34,8 @@ Proposed for `cast:2`. For isolates A and B:
 3. Compare the bases between the two anchors in A and in B, with B's bases reverse-complemented when the strand differs. If the two stretches have equal length and differ at 2 bases or fewer, count those differences. Otherwise align them end to end with costs of 10 per mismatch, 12 per gap and 3 per gap base. Take the lowest cost, then the fewest substitutions, then the fewest gaps.
 4. Skip a bracket when a stretch is longer than 1,000 bases, when the lengths differ by more than 50, when more than 20% of aligned bases differ, or when a stretch holds an N and the lengths differ.
 5. `d` = exact `d` + bracket substitutions. `n` = exact `n` + aligned bases. Report with them: exact `d`, the indel count, and the skipped brackets by reason.
-6. Run the recombination filter (SPEC 4 as amended by record 0008) on all compared positions.
+6. Run the recombination filter (SPEC 4 as amended by record 0008) on the compared positions: the shared sites and the substituted bases of the compared brackets, in A's order. The matching bases inside a bracket are not filter items, so the filter's `n` (shared sites plus bracket substitutions) is smaller than the reported `n` (which adds every aligned base). Clarified 2026-12-19 after review: the earlier wording "all compared positions" read as every aligned base, which the code never did.
+   The 20% rule of item 4 is a share of the aligned bases and applies to the direct comparison of item 3 as well (code fixed to this wording 2026-12-19).
 7. Scope: R2 applies to the direct comparison that confirms a match (SPEC 7.7). Site-keyed sketches, index entries and names (SPEC 5 to 7) stay on exact sites, because a rescued SNP has no site name.
 8. The spec version pins the costs, the tie-break order, the caps and the filter variant.
 
