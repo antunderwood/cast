@@ -35,3 +35,21 @@ Part 2 (agreement rule) was added after the results were seen (see `analysis/nan
 - `poc/cast.py` stays as reference behaviour. The Rust implementation must count copies before the mask. A conformance test needs a two-copy repeat with one copy masked.
 - The mask now needs the pileup and the assembly base. Both are already present in the mask step.
 - It does not fix the cost of the ONT mask in sites (see the study report). That is a separate question.
+
+## Note, 2026-12-19: implementation
+
+The counting order is implemented: `profile_assembly_masked` counts identifiers on the
+unmasked assembly and then drops the sites whose window holds a base the mask removed,
+and `cast profile ASSEMBLY --masked-assembly MASKED.fa` takes the mask from the masked
+FASTA that `cast mask` writes (the bases that became N and were not N in the assembly),
+so `cast mask` is unchanged. Record 0011 counted a copy with one ambiguous base; this
+counts a copy whatever number of bases the mask removed from it, which closes the case
+of two or more masked bases in one window. Without `--masked-assembly` the profile is
+byte for byte the same as before. Conformance test: `tests/mask_order.rs` (a 200 base
+genome with a 61 base repeat, three masked bases in one copy; the literal order lets
+the other copy in, the new order does not; masking either copy gives profiles that
+agree at every shared site). A masked FASTA given as the assembly, without the unmasked
+one, is still counted as it stands, which is the defect of the literal order; the
+pipeline must pass both files. The 13-isolate K. variicola AJ292 regression (summed d at
+100x of 17 or lower) was not run: the ONT and Illumina files are not in this repository
+or the project folder.

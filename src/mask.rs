@@ -83,6 +83,57 @@ pub enum MaskError {
     BadLimit(f64),
     #[error("output {out} is the same file as input or output {other}")]
     SamePath { out: PathBuf, other: PathBuf },
+    #[error("the masked assembly does not belong to the assembly: {0}")]
+    MaskedMismatch(String),
+}
+
+/// The bases that `cast mask` removed, from the assembly and the masked
+/// assembly it wrote: `true` where the masked base differs from the base of the
+/// assembly (case ignored). A base that the assembly already holds as N stays
+/// `false`, because record 0011 treats it as part of the assembly.
+///
+/// The two files must hold the same contigs, in the same order, with the same
+/// names and lengths; anything else is refused, so that a masked file of
+/// another assembly is never read as a mask.
+pub fn removed_bases(
+    assembly: &[crate::io::Contig],
+    masked: &[crate::io::Contig],
+) -> Result<Vec<Vec<bool>>, MaskError> {
+    if assembly.len() != masked.len() {
+        return Err(MaskError::MaskedMismatch(format!(
+            "{} contigs in the assembly, {} in the masked assembly",
+            assembly.len(),
+            masked.len()
+        )));
+    }
+    let mut out = Vec::with_capacity(assembly.len());
+    for (i, (a, m)) in assembly.iter().zip(masked).enumerate() {
+        if a.name != m.name || a.seq.len() != m.seq.len() {
+            return Err(MaskError::MaskedMismatch(format!(
+                "contig {i}: {:?} of {} bases against {:?} of {} bases",
+                a.name,
+                a.seq.len(),
+                m.name,
+                m.seq.len()
+            )));
+        }
+        let mut bits = Vec::with_capacity(a.seq.len());
+        for (p, (x, y)) in a.seq.iter().zip(&m.seq).enumerate() {
+            let changed = !x.eq_ignore_ascii_case(y);
+            // The mask only ever writes N. Any other change is not a mask.
+            if changed && !y.eq_ignore_ascii_case(&b'N') {
+                return Err(MaskError::MaskedMismatch(format!(
+                    "contig {i} position {}: the base {:?} became {:?}, but a mask only writes N",
+                    p + 1,
+                    *x as char,
+                    *y as char
+                )));
+            }
+            bits.push(changed);
+        }
+        out.push(bits);
+    }
+    Ok(out)
 }
 
 /// Read counts at one pileup position (one assembly base).
@@ -871,5 +922,34 @@ mod tests {
                 }
             }
         }
+    }
+
+    fn contig(name: &str, seq: &str) -> crate::io::Contig {
+        crate::io::Contig {
+            name: name.into(),
+            seq: seq.as_bytes().to_vec(),
+        }
+    }
+
+    #[test]
+    fn removed_bases_are_the_bases_the_mask_turned_to_n() {
+        let a = [contig("c", "ACGTNacgt")];
+        let m = [contig("c", "ANGTNacNt")];
+        let r = removed_bases(&a, &m).unwrap();
+        // Position 2 (C to N) and 8 (g to N). The assembly's own N is not a mask.
+        assert_eq!(
+            r[0],
+            vec![false, true, false, false, false, false, false, true, false]
+        );
+    }
+
+    #[test]
+    fn a_masked_file_of_another_assembly_is_refused() {
+        let a = [contig("c", "ACGT")];
+        assert!(removed_bases(&a, &[contig("d", "ACGT")]).is_err());
+        assert!(removed_bases(&a, &[contig("c", "ACG")]).is_err());
+        assert!(removed_bases(&a, &[]).is_err());
+        // A base that changed to something other than N is not a mask.
+        assert!(removed_bases(&a, &[contig("c", "ACGA")]).is_err());
     }
 }

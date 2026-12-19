@@ -724,6 +724,10 @@ at least:
   `d(A, B) = d(B, A)`, determinism, `d(A, A) = 0` and invariance under contig order,
   orientation and case (`tests/bracket_props.rs`); the spike-in acceptance tests F1 to
   F5 (`tests/flank_spike.rs`);
+- single-copy before the mask (record 0007): a genome with a two-copy repeat, three
+  bases of one copy masked, has no site of the other copy, and masking the other
+  copy instead gives profiles that agree at every shared site
+  (`tests/mask_order.rs`);
 
 This suite is the real deliverable of the spec. Without it, two implementations will
 diverge silently and the whole premise fails.
