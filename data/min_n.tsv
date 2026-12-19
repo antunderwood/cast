@@ -1,6 +1,8 @@
 #cast_min_n	1
 # Minimum shared-site guard constants (record 0018 draft). A result is flagged when n * 2 < median_n.
 # A species with no row, or with median_n unset, has no guard. Values are fixed by spec_version.
+# Only SAL, KPN, MTB and SPN are calibrated (complete-genome panels); ECO, CJE, SAU and LMO are unset, so --min-n-guard is refused for them.
+# SAL 3,236,389 is the median n over pairs of diverse complete genomes of the whole species; an outbreak set of Illumina assemblies of one lineage shares more sites (about 4.2 million in the project's Salmonella data), so the guard threshold of half the median is a floor for the species, not the typical n of a lineage.
 spec_version	species_code	median_n	panel_genomes	panel_date	panel	command	note
 cast:1-dev.1	SAL	3236389	23	2026-12-19	Salmonella enterica, RefSeq complete genomes, latest refseq (esearch 2026-12-19, 2219 found, 23 spaced evenly over sorted UIDs)	cast profile each panel genome, then cast dist --recomb-filter off over all pairs; median of n (manuscript/rust/panel/fetch.sh, panel.tsv)	proposed code; median n over panel pairs; 0 of all panel pairs fall below half the median; complete genomes, so a draft assembly has lower n
 cast:1-dev.1	KPN	4094532	24	2026-12-19	Klebsiella pneumoniae, RefSeq complete genomes, latest refseq (esearch 2026-12-19, 3945 found, 24 spaced evenly over sorted UIDs)	cast profile each panel genome, then cast dist --recomb-filter off over all pairs; median of n (manuscript/rust/panel/fetch.sh, panel.tsv)	proposed code; median n over panel pairs; 0 of all panel pairs fall below half the median; complete genomes, so a draft assembly has lower n
