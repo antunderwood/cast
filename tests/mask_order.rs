@@ -81,7 +81,7 @@ fn masking_three_bases_in_one_copy_never_lets_the_other_copy_in() {
     );
 
     // Count before the mask: no site of copy 2, and none of copy 1.
-    let (p, counts) = profile_assembly_masked(&[g.clone()], &[mask], K, 1).unwrap();
+    let (p, counts) = profile_assembly_masked(std::slice::from_ref(&g), &[mask], K, 1).unwrap();
     assert!(offsets(&p).iter().all(|&o| !in_copy2(o)));
     // A site in copy 1 whose window holds a masked base was dropped by the
     // mask, not by the copy count, and every window is accounted for once.
@@ -100,8 +100,8 @@ fn masking_either_copy_gives_the_same_sites() {
     let (g, c1, c2) = repeat_genome();
     let m1 = mask_at(200, &[c1 + 10, c1 + 30, c1 + 50]);
     let m2 = mask_at(200, &[c2 + 10, c2 + 30, c2 + 50]);
-    let (a, _) = profile_assembly_masked(&[g.clone()], &[m1], K, 1).unwrap();
-    let (b, _) = profile_assembly_masked(&[g.clone()], &[m2], K, 1).unwrap();
+    let (a, _) = profile_assembly_masked(std::slice::from_ref(&g), &[m1], K, 1).unwrap();
+    let (b, _) = profile_assembly_masked(std::slice::from_ref(&g), &[m2], K, 1).unwrap();
     // Lab A masks copy 1, lab B masks copy 2. Neither holds a repeat site, so
     // no paralog pair is compared and d = 0 at every shared site.
     let d = cast::distance(&a, &b).unwrap();
