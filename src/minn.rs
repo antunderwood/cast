@@ -259,10 +259,10 @@ mod tests {
 
     #[test]
     fn lookup_is_per_spec_version() {
-        let t = parse(&format!(
+        let t = parse(
             "#cast_min_n\t1\nspec_version\tspecies_code\tmedian_n\tpanel_genomes\tpanel_date\tpanel\tcommand\tnote\n\
-             v1\tSAL\t100\t24\td\tp\tc\tn\nv2\tSAL\t200\t24\td\tp\tc\tn\nv1\tKPN\tunset\t0\td\tp\tc\tn\n"
-        ))
+             v1\tSAL\t100\t24\td\tp\tc\tn\nv2\tSAL\t200\t24\td\tp\tc\tn\nv1\tKPN\tunset\t0\td\tp\tc\tn\n",
+        )
         .unwrap();
         assert_eq!(median_n_in(&t, "v1", "SAL"), Some(100));
         assert_eq!(median_n_in(&t, "v2", "SAL"), Some(200));

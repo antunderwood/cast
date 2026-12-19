@@ -207,7 +207,7 @@ fn dist_prints_the_same_d_and_n_with_or_without_the_guard() {
     // The pair in either order.
     let swapped = cast(&["dist", "--min-n-guard", "TST", s(&b), s(&a)]).unwrap();
     assert_eq!(
-        swapped.lines().nth(1).unwrap().split('\t').last(),
+        swapped.lines().nth(1).unwrap().split('\t').next_back(),
         Some("false")
     );
 }

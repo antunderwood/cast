@@ -724,6 +724,9 @@ at least:
   `d(A, B) = d(B, A)`, determinism, `d(A, A) = 0` and invariance under contig order,
   orientation and case (`tests/bracket_props.rs`); the spike-in acceptance tests F1 to
   F5 (`tests/flank_spike.rs`);
+- the minimum shared-site guard (record 0018, draft): the boundary at half the
+  species median, no change to `d` or `n`, a flagged genome never founds or bridges,
+  and a species with no value is refused (`tests/min_n_guard.rs`);
 
 This suite is the real deliverable of the spec. Without it, two implementations will
 diverge silently and the whole premise fails.
