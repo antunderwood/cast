@@ -295,21 +295,16 @@ fn read_anchor(seq: &[u8], offset: usize, k: usize) -> Option<(u64, u8, bool)> {
         _ => None,
     };
     let mid = code(seq[offset])?;
+    let (left, right) = (&seq[offset - f..offset], &seq[offset + 1..=offset + f]);
+    // Forward: left flank then right flank.
     let (mut fwd, mut rev) = (0u64, 0u64);
-    // Forward: left flank then right flank. Reverse: the reverse complement of
-    // the window, left flank then right flank of that.
-    for p in offset - f..offset {
-        fwd = (fwd << 2) | code(seq[p])?;
+    for &b in left.iter().chain(right) {
+        fwd = (fwd << 2) | code(b)?;
     }
-    for p in offset + 1..=offset + f {
-        fwd = (fwd << 2) | code(seq[p])?;
-    }
-    // Reverse complement of the right flank comes first.
-    for p in (offset + 1..=offset + f).rev() {
-        rev = (rev << 2) | (3 - code(seq[p])?);
-    }
-    for p in (offset - f..offset).rev() {
-        rev = (rev << 2) | (3 - code(seq[p])?);
+    // Reverse complement of the window: the right flank read backwards and
+    // complemented comes first.
+    for &b in right.iter().rev().chain(left.iter().rev()) {
+        rev = (rev << 2) | (3 - code(b)?);
     }
     if fwd == rev {
         return None;
@@ -612,7 +607,7 @@ mod tests {
 
     #[test]
     fn an_ambiguity_code_is_not_a_difference() {
-        for code in [b'N', b'R', b'Y', b'K', b'M', b'S', b'W', b'-'] {
+        for code in *b"NRYKMSW-" {
             let mut b = b"ACGTACGT".to_vec();
             b[3] = code;
             let s = compare_stretches(b"ACGTACGT", &b);
@@ -686,7 +681,7 @@ mod tests {
     #[test]
     fn the_anchor_read_back_agrees_with_the_profile_code() {
         let seq: Vec<u8> = b"ACGTTGCATCCGATGCAAGTCATCGGATCCAATGCTAGGCT".to_vec();
-        let (p, _) = crate::profile_assembly(&[seq.clone()], 7).unwrap();
+        let (p, _) = crate::profile_assembly(std::slice::from_ref(&seq), 7).unwrap();
         assert!(!p.sites().is_empty());
         for (s, pos) in p.sites().iter().zip(p.positions()) {
             let (id, allele, _) = read_anchor(&seq, pos.offset as usize, 7).unwrap();
