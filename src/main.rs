@@ -251,11 +251,33 @@ enum CoverCommand {
     /// comparisons it took. A table that is a prefix of the other is behind, not
     /// different. Addresses of genomes before the first differing snapshot are the
     /// same in both tables. This detects a difference; it does not say who is right.
+    ///
+    /// A directory is a release bundle (record 0021, draft). A bundle is checked
+    /// for integrity: its table against its own id, its profiles against the hashes
+    /// of the manifest and the table, and the manifest against the table. A
+    /// signature file is reported as present and is not verified, because no
+    /// signature scheme is fixed. Given two paths, the tables (or the bundles'
+    /// tables) are also compared by their chains.
     Verify {
-        /// First table file.
+        /// A table file, or a bundle directory.
         a: PathBuf,
-        /// Second table file.
-        b: PathBuf,
+        /// A second table file or bundle, to compare with.
+        b: Option<PathBuf>,
+    },
+    /// Make a release bundle: the table file, the founders' profiles and a manifest.
+    ///
+    /// Each founder's profile is taken from DIR/<accession>.castp and its hash must
+    /// be the one the table names. The output directory must not exist.
+    Bundle {
+        /// Table file.
+        #[arg(long)]
+        table: PathBuf,
+        /// Directory of profile files named <accession>.castp.
+        #[arg(long)]
+        profiles: PathBuf,
+        /// Output bundle directory.
+        #[arg(short, long)]
+        output: PathBuf,
     },
     /// Rebuild a table from one snapshot on, keeping every snapshot before it.
     ///
@@ -1502,7 +1524,45 @@ fn run_cover(c: CoverCommand, out: &mut impl Write) -> Result<()> {
             }
         }
         CoverCommand::Verify { a, b } => {
-            let ((ta, sa), (tb, sb)) = (read_cover_table(&a)?, read_cover_table(&b)?);
+            let load = |p: &PathBuf, out: &mut dyn Write| -> Result<(cast::cover::Table, String)> {
+                if p.is_dir() {
+                    let r = cast::cover_bundle::verify_bundle(p)?;
+                    writeln!(out, "bundle\t{}", p.display())?;
+                    writeln!(out, "founders\t{}", r.founders)?;
+                    writeln!(out, "profiles_checked\t{}", r.profiles_checked)?;
+                    writeln!(
+                        out,
+                        "signature\t{}",
+                        match r.signature {
+                            cast::cover_bundle::Signature::Absent => "absent",
+                            cast::cover_bundle::Signature::PresentNotVerified =>
+                                "present, not verified (no scheme is fixed)",
+                        }
+                    )?;
+                    for pr in &r.problems {
+                        writeln!(out, "problem\t{pr}")?;
+                    }
+                    anyhow::ensure!(
+                        r.ok(),
+                        "the bundle {} failed {} check(s)",
+                        p.display(),
+                        r.problems.len()
+                    );
+                    writeln!(out, "bundle_result\tok")?;
+                    read_cover_table(&p.join("table.tsv"))
+                } else {
+                    read_cover_table(p)
+                }
+            };
+            let (ta, sa) = load(&a, out)?;
+            let Some(b) = b else {
+                anyhow::ensure!(
+                    a.is_dir(),
+                    "give two tables to compare, or one bundle directory"
+                );
+                return Ok(());
+            };
+            let (tb, sb) = load(&b, out)?;
             anyhow::ensure!(
                 ta.chain_version == tb.chain_version,
                 "the tables have chain versions {} and {}: their ids cannot be compared, rebuild \
@@ -1510,13 +1570,13 @@ fn run_cover(c: CoverCommand, out: &mut impl Write) -> Result<()> {
                 ta.chain_version,
                 tb.chain_version
             );
-            let (ca, cb) = (cover::chain(&ta, &sa), cover::chain(&tb, &sb));
-            let r = cover::compare_chains(&ca, &cb);
+            let (ca, cb) = (cast::cover::chain(&ta, &sa), cast::cover::chain(&tb, &sb));
+            let r = cast::cover::compare_chains(&ca, &cb);
             let word = match r.relation {
-                cover::ChainRelation::Identical => "identical",
-                cover::ChainRelation::ABehind => "a-behind",
-                cover::ChainRelation::BBehind => "b-behind",
-                cover::ChainRelation::Differ => "differ",
+                cast::cover::ChainRelation::Identical => "identical",
+                cast::cover::ChainRelation::ABehind => "a-behind",
+                cast::cover::ChainRelation::BBehind => "b-behind",
+                cast::cover::ChainRelation::Differ => "differ",
             };
             writeln!(out, "result\t{word}")?;
             if let Some((i, sna, snb)) = r.first_diff {
@@ -1525,6 +1585,23 @@ fn run_cover(c: CoverCommand, out: &mut impl Write) -> Result<()> {
                 writeln!(out, "snapshot_b\t{snb}")?;
             }
             writeln!(out, "comparisons\t{}", r.comparisons)?;
+        }
+        CoverCommand::Bundle {
+            table,
+            profiles,
+            output,
+        } => {
+            let text = std::fs::read_to_string(&table)
+                .with_context(|| format!("reading {}", table.display()))?;
+            let n = cast::cover_bundle::make_bundle(&text, &profiles, &output)?;
+            let r = cast::cover_bundle::verify_bundle(&output)?;
+            anyhow::ensure!(
+                r.ok(),
+                "the bundle just written fails its own check: {:?}",
+                r.problems
+            );
+            writeln!(out, "table_id\t{}", r.table_id)?;
+            writeln!(out, "founder_profiles\t{n}")?;
         }
         CoverCommand::Rebuild {
             table,

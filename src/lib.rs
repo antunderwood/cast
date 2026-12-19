@@ -11,6 +11,7 @@
 
 pub mod bracket;
 pub mod cover;
+pub mod cover_bundle;
 pub mod distance;
 pub mod io;
 pub mod mask;
