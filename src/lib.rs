@@ -29,8 +29,8 @@ pub mod spoken;
 pub use distance::{distance, Comparison, VersionError};
 pub use io::{read_assembly, read_profile, write_profile, CastIoError, Contig};
 pub use profile::{
-    profile_assembly, profile_assembly_threads, InputType, Profile, ProfileError, Site,
-    SitePosition, WindowCounts,
+    profile_assembly, profile_assembly_masked, profile_assembly_threads, InputType, Profile,
+    ProfileError, Site, SitePosition, WindowCounts,
 };
 pub use recomb::{
     filtered_distance, threshold, FilterParams, FilteredComparison, ParamError, DEFAULT_ALPHA,

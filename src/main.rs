@@ -30,6 +30,13 @@ enum Command {
         /// the gain in speed is small.
         #[arg(long, default_value_t = 1, value_parser = clap::value_parser!(u16).range(1..))]
         threads: u16,
+        /// The masked assembly that `cast mask` wrote for this assembly. The
+        /// single-copy filter then counts repeat copies on the assembly as it is
+        /// before the mask, and sites whose window holds a masked base are
+        /// dropped (SPEC 2.3, record 0007). Without it, a masked FASTA given as
+        /// the assembly is counted as it stands.
+        #[arg(long, value_name = "MASKED_FASTA")]
+        masked_assembly: Option<PathBuf>,
     },
     /// d and n for every pair of the given profiles, as TSV on stdout.
     ///
@@ -632,11 +639,25 @@ fn run() -> Result<()> {
             output,
             k,
             threads,
+            masked_assembly,
         } => {
             let contigs = cast::read_assembly(&assembly)?;
+            let removed = match &masked_assembly {
+                Some(path) => {
+                    let masked = cast::read_assembly(path)?;
+                    Some(
+                        cast::mask::removed_bases(&contigs, &masked)
+                            .with_context(|| format!("reading the mask from {}", path.display()))?,
+                    )
+                }
+                None => None,
+            };
             let seqs: Vec<Vec<u8>> = contigs.into_iter().map(|c| c.seq).collect();
-            let (profile, counts) = cast::profile_assembly_threads(&seqs, k, threads as usize)
-                .with_context(|| format!("profiling {}", assembly.display()))?;
+            let (profile, counts) = match &removed {
+                Some(r) => cast::profile_assembly_masked(&seqs, r, k, threads as usize),
+                None => cast::profile_assembly_threads(&seqs, k, threads as usize),
+            }
+            .with_context(|| format!("profiling {}", assembly.display()))?;
             if counts.windows == 0 {
                 eprintln!(
                     "warning: {}: no contig is {k} bases or longer, so the profile has no sites",
@@ -653,6 +674,9 @@ fn run() -> Result<()> {
                 "removed_not_single_copy\t{}",
                 counts.removed_not_single_copy
             )?;
+            if masked_assembly.is_some() {
+                writeln!(out, "removed_masked\t{}", counts.removed_masked)?;
+            }
             writeln!(out, "sites\t{}", counts.sites)?;
         }
         Command::Bracket {
