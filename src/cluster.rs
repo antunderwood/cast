@@ -24,8 +24,15 @@
 //! the mixture flag, `crate::cover::Refusal`) is never a member and never bridges.
 //!
 //! Completeness: a name is exact over the edges that were found. The caller supplies the
-//! distance, normally after a signature shortlist; a missed edge delays a merge, it never
-//! creates a false claim.
+//! distance; a missed edge delays a merge, it never creates a false claim.
+//!
+//! No-false-split needs every edge. `cluster_table_by_region` skips the pairs whose t250
+//! regions are not linked. That loses no edge on a metric, but filtered d is not a metric:
+//! an independent review counted triangle-inequality violations on about 17 to 32 percent of
+//! the triples of the real sets (a figure still being recomputed by the labels work). The
+//! guarantee that no close pair is ever split therefore holds only for `cluster_table` over
+//! all pairs (`cast cover names --all-pairs`); the region shortcut is measured, not proven:
+//! it lost no name on the two real sets of `tests/cluster_names.rs`.
 
 use std::collections::BTreeMap;
 
@@ -37,8 +44,18 @@ use crate::cover::Table;
 /// The levels that are named, coarse to fine.
 pub const NAMED_LEVELS: [u32; 4] = [50, 25, 10, 5];
 
-/// The first line of a log file.
-pub const LOG_MAGIC: &str = "#cast_cover_log\t1";
+/// The first line of a log file written now: version 2 hashes every field of a row with its
+/// own length prefix (version 1 hashed the tab-joined row, so a tab inside a name could make
+/// two different rows hash alike). Version 1 files are still read and checked as before.
+pub const LOG_MAGIC: &str = "#cast_cover_log\t2";
+/// The first line of a version 1 log file (read only).
+pub const LOG_MAGIC_1: &str = "#cast_cover_log\t1";
+
+/// A key (accession or provisional `~LAB-id`) may not hold whitespace or control characters:
+/// the log file is tab separated and one row to a line.
+pub fn valid_key(k: &str) -> bool {
+    !k.is_empty() && k.chars().all(|c| !c.is_whitespace() && !c.is_control())
+}
 
 #[derive(Debug, Error, PartialEq, Eq)]
 pub enum ClusterError {
@@ -48,6 +65,8 @@ pub enum ClusterError {
     BadKey(String),
     #[error("{0:?} is not a provisional member")]
     NotProvisional(String),
+    #[error("{accession:?} is not later in the table than every registered member ({later:?} is)")]
+    NotLater { accession: String, later: String },
     #[error("alias log: {0}")]
     Log(String),
 }
@@ -132,6 +151,9 @@ impl Names {
         dist: F,
     ) -> Result<(), ClusterError> {
         let registered = self.order.contains_key(key);
+        if !valid_key(key) || date.contains(['\t', '\n', '\r']) {
+            return Err(ClusterError::BadKey(key.into()));
+        }
         if !registered && !key.starts_with('~') {
             return Err(ClusterError::BadKey(key.into()));
         }
@@ -265,6 +287,23 @@ impl Names {
         if self.members.iter().any(|m| m == accession) {
             return Err(ClusterError::Duplicate(accession.into()));
         }
+        if date.contains(['\t', '\n', '\r']) {
+            return Err(ClusterError::BadKey(accession.into()));
+        }
+        // the accession must come after every registered member in table order, or the
+        // name it takes could rank before a name that is already in use
+        let mine = self.order[accession];
+        if let Some((later, _)) = self
+            .members
+            .iter()
+            .filter_map(|m| self.order.get(m).map(|&p| (m, p)))
+            .find(|&(_, p)| p > mine)
+        {
+            return Err(ClusterError::NotLater {
+                accession: accession.into(),
+                later: later.clone(),
+            });
+        }
         for m in &mut self.members {
             if m == lab_id {
                 *m = accession.to_string();
@@ -325,8 +364,9 @@ pub fn cluster_table<F: Fn(&str, &str) -> u32>(table: &Table, levels: &[u32], di
 /// How many exact distances `cluster_table_by_region` asked for, against all pairs.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct EdgeCost {
-    /// Exact distances computed: each genome to the founders at or before it, and to the
-    /// earlier genomes of its candidate regions.
+    /// Distinct exact distances computed: each genome to the founders at or before it, and to
+    /// the earlier genomes of its candidate regions (a founder that is also a candidate is
+    /// computed once).
     pub computed: u64,
     /// Distances to earlier genomes that were skipped because their region is not in the ball.
     pub skipped: u64,
@@ -359,8 +399,18 @@ pub fn cluster_table_by_region<F: Fn(&str, &str) -> u32>(
             continue;
         }
         let a = &table.accessions[g];
-        let addr = table.address_registered(g, |f| dist(a, &table.accessions[f]));
-        computed += table.founders[0].iter().filter(|&&f| f <= g).count() as u64;
+        // every exact distance is computed once: the founders' distances are kept and reused
+        // when a founder is also a candidate
+        let memo = std::cell::RefCell::new(std::collections::BTreeMap::<usize, u32>::new());
+        let d_to = |h: usize| -> u32 {
+            if let Some(&d) = memo.borrow().get(&h) {
+                return d;
+            }
+            let d = dist(a, &table.accessions[h]);
+            memo.borrow_mut().insert(h, d);
+            d
+        };
+        let addr = table.address_registered(g, d_to);
         let ball = &addr.ball[0];
         let mut cand = std::collections::BTreeMap::new();
         for h in 0..g {
@@ -372,12 +422,12 @@ pub fn cluster_table_by_region<F: Fn(&str, &str) -> u32>(
                 continue;
             };
             if ball.binary_search(&p).is_ok() {
-                cand.insert(table.accessions[h].as_str(), dist(a, &table.accessions[h]));
-                computed += 1;
+                cand.insert(table.accessions[h].as_str(), d_to(h));
             } else {
                 skipped += 1;
             }
         }
+        computed += memo.borrow().len() as u64;
         n.add(acc, &table.meta[g].public_date, |o| {
             cand.get(o).copied().unwrap_or(u32::MAX)
         })
@@ -398,7 +448,19 @@ pub fn cluster_table_by_region<F: Fn(&str, &str) -> u32>(
 /// Resolve an old name at a level: follow the log forward while a row has the name as `old`.
 /// The log is append-only and each row moves to an earlier-ranking name, so this ends.
 pub fn resolve(log: &[Alias], level: u32, name: &str) -> String {
+    match try_resolve(log, level, name) {
+        Ok(n) => n,
+        // a log with a cycle is refused by `check_rows`; if one is resolved anyway, stop at
+        // the name that repeats instead of looping
+        Err(n) => n,
+    }
+}
+
+/// As `resolve`, but `Err(name)` carries the name at which a cycle was found.
+pub fn try_resolve(log: &[Alias], level: u32, name: &str) -> Result<String, String> {
     let mut cur = name.to_string();
+    let mut seen = std::collections::BTreeSet::new();
+    seen.insert(cur.clone());
     // rows are in order of making; a name can only be aliased after it exists, so one forward
     // pass is enough, but a deposit may alias a name that an earlier row produced: loop
     let mut changed = true;
@@ -407,11 +469,14 @@ pub fn resolve(log: &[Alias], level: u32, name: &str) -> String {
         for a in log {
             if a.level == level && a.old == cur {
                 cur = a.new.clone();
+                if !seen.insert(cur.clone()) {
+                    return Err(cur);
+                }
                 changed = true;
             }
         }
     }
-    cur
+    Ok(cur)
 }
 
 fn row_text(a: &Alias) -> String {
@@ -424,15 +489,31 @@ fn row_text(a: &Alias) -> String {
 /// The chain of the log: `l_j = SHA-256(l_(j-1) || row j)`, `l_0` of 32 zero bytes, rows as
 /// length-prefixed text. Returns the lowercase hex of `l_j` for every row.
 pub fn log_chain(log: &[Alias]) -> Vec<String> {
+    log_chain_v(log, 2)
+}
+
+/// The chain of a log of the given file version (1: tab-joined row; 2: each field length
+/// prefixed, the level as 4 bytes).
+pub fn log_chain_v(log: &[Alias], version: u32) -> Vec<String> {
     let mut prev = [0u8; 32];
     let mut out = Vec::new();
     for a in log {
-        let t = row_text(a);
         let mut h = Sha256::new();
-        h.update(b"cast-cover-log-1\0");
-        h.update(prev);
-        h.update((t.len() as u32).to_be_bytes());
-        h.update(t.as_bytes());
+        if version >= 2 {
+            h.update(b"cast-cover-log-2\0");
+            h.update(prev);
+            h.update(a.level.to_be_bytes());
+            for f in [&a.old, &a.new, &a.date, &a.bridge] {
+                h.update((f.len() as u32).to_be_bytes());
+                h.update(f.as_bytes());
+            }
+        } else {
+            let t = row_text(a);
+            h.update(b"cast-cover-log-1\0");
+            h.update(prev);
+            h.update((t.len() as u32).to_be_bytes());
+            h.update(t.as_bytes());
+        }
         prev = h.finalize().into();
         out.push(prev.iter().map(|x| format!("{x:02x}")).collect());
     }
@@ -442,7 +523,12 @@ pub fn log_chain(log: &[Alias]) -> Vec<String> {
 /// The chain head over the table and the log: `SHA-256(tag || table id || log row count ||
 /// last log chain hash)`. Two labs with the same head have the same table and the same log.
 pub fn head(table_id: &str, log: &[Alias]) -> String {
-    let last = log_chain(log).pop().unwrap_or_default();
+    head_v(table_id, log, 2)
+}
+
+/// The head of a log of the given file version.
+pub fn head_v(table_id: &str, log: &[Alias], version: u32) -> String {
+    let last = log_chain_v(log, version).pop().unwrap_or_default();
     let mut h = Sha256::new();
     h.update(b"cast-cover-head-1\0");
     h.update((table_id.len() as u32).to_be_bytes());
@@ -471,9 +557,11 @@ pub fn log_text(log: &[Alias], spec_version: &str, table_id: &str) -> String {
 pub fn read_log_text(text: &str) -> Result<(Vec<Alias>, String, String), ClusterError> {
     let bad = |m: &str| ClusterError::Log(m.into());
     let mut lines = text.lines();
-    if lines.next() != Some(LOG_MAGIC) {
-        return Err(bad("expected the magic line #cast_cover_log<TAB>1"));
-    }
+    let version = match lines.next() {
+        Some(LOG_MAGIC) => 2,
+        Some(LOG_MAGIC_1) => 1,
+        _ => return Err(bad("expected the magic line #cast_cover_log<TAB>2 (or 1)")),
+    };
     let mut kv = BTreeMap::new();
     let mut rows = Vec::new();
     let mut in_rows = false;
@@ -495,7 +583,9 @@ pub fn read_log_text(text: &str) -> Result<(Vec<Alias>, String, String), Cluster
         } else if l == "level\told\tnew\tdate\tbridge" {
             in_rows = true;
         } else if let Some((k, v)) = l.split_once('\t') {
-            kv.insert(k, v);
+            if kv.insert(k, v).is_some() {
+                return Err(ClusterError::Log(format!("{k} given twice")));
+            }
         } else {
             return Err(ClusterError::Log(format!("bad line {l:?}")));
         }
@@ -509,11 +599,13 @@ pub fn read_log_text(text: &str) -> Result<(Vec<Alias>, String, String), Cluster
         return Err(bad("row count does not match the rows"));
     }
     let table_id = get("table_id")?.to_string();
-    if get("head")? != head(&table_id, &rows) {
+    if get("head")? != head_v(&table_id, &rows, version) {
         return Err(bad(
             "head does not match the rows: a row was edited, dropped or reordered",
         ));
     }
+    // what can be checked without the table: levels, names, one alias per old name, no cycle
+    check_rows(&rows)?;
     Ok((rows, get("spec_version")?.to_string(), table_id))
 }
 
@@ -522,9 +614,53 @@ pub fn is_extension(old: &[Alias], new: &[Alias]) -> bool {
     new.len() >= old.len() && new[..old.len()] == *old
 }
 
+/// The checks on a log that need no table: a named level, usable names and date, a name
+/// aliased at most once per level, an alias that changes the name, and no cycle (a name that
+/// resolves forward to itself). `read_log_text` runs these; `check_log` adds the table's.
+pub fn check_rows(log: &[Alias]) -> Result<(), ClusterError> {
+    let err = |i: usize, m: String| ClusterError::Log(format!("row {}: {m}", i + 1));
+    let mut once = std::collections::BTreeSet::new();
+    for (i, a) in log.iter().enumerate() {
+        if !NAMED_LEVELS.contains(&a.level) {
+            return Err(err(i, format!("level {} is not a named level", a.level)));
+        }
+        for (what, v) in [
+            ("old name", &a.old),
+            ("new name", &a.new),
+            ("bridge", &a.bridge),
+        ] {
+            if !valid_key(v) {
+                return Err(err(i, format!("{what} {v:?} is not a usable name")));
+            }
+        }
+        if a.date.contains(['\t', '\n', '\r']) {
+            return Err(err(i, "the date holds a tab or a line break".into()));
+        }
+        if a.old == a.new {
+            return Err(err(i, format!("{:?} is aliased to itself", a.old)));
+        }
+        if !once.insert((a.level, a.old.as_str())) {
+            return Err(err(
+                i,
+                format!("{:?} is aliased twice at level {}", a.old, a.level),
+            ));
+        }
+    }
+    for a in log {
+        if try_resolve(log, a.level, &a.old).is_err() {
+            return Err(ClusterError::Log(format!(
+                "{:?} resolves in a cycle at level {}",
+                a.old, a.level
+            )));
+        }
+    }
+    Ok(())
+}
+
 /// Check a log against the table's order: every row's new name ranks before its old name.
 /// Registered names rank by table position, provisional names (`~`) after all of them.
 pub fn check_log(table: &Table, log: &[Alias]) -> Result<(), ClusterError> {
+    check_rows(log)?;
     let pos: BTreeMap<&str, usize> = table
         .accessions
         .iter()
@@ -544,6 +680,18 @@ pub fn check_log(table: &Table, log: &[Alias]) -> Result<(), ClusterError> {
                     i + 1
                 )));
             }
+        }
+        // the isolate that caused the row is a registered, unrefused genome or a provisional key
+        let b = a.bridge.as_str();
+        let known = match pos.get(b) {
+            Some(&g) => table.meta[g].refused.is_none(),
+            None => b.starts_with('~'),
+        };
+        if !known {
+            return Err(ClusterError::Log(format!(
+                "row {}: the bridge {b:?} is not a registered genome of the table or a provisional key",
+                i + 1
+            )));
         }
         if rank(&a.new) >= rank(&a.old) {
             return Err(ClusterError::Log(format!(

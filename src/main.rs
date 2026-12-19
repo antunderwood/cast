@@ -329,7 +329,10 @@ enum CoverCommand {
         #[arg(long)]
         log: PathBuf,
         /// Take edges from every earlier genome instead of only those whose t250
-        /// region is in the new genome's t250 ball (the default; SYNTHESIS section 11).
+        /// region is in the new genome's t250 ball (the default). Needed for the
+        /// guarantee that no close pair is split: filtered d is not a metric (triangle
+        /// inequality broken on about 17 to 32 percent of triples on real sets, per an
+        /// independent review), so the region shortcut is measured, not proven.
         #[arg(long)]
         all_pairs: bool,
         /// Output names table (accession, region, one column per level).
@@ -1589,6 +1592,11 @@ fn run_cover(c: CoverCommand, out: &mut impl Write) -> Result<()> {
                 !lv.is_empty() && lv.windows(2).all(|w| w[0] > w[1]),
                 "--levels must be strictly decreasing"
             );
+            anyhow::ensure!(
+                lv.iter().all(|l| cluster::NAMED_LEVELS.contains(l)),
+                "--levels must be among the named levels {:?}",
+                cluster::NAMED_LEVELS
+            );
             let (names, mat) = cover::read_matrix(
                 &std::fs::read_to_string(&matrix)
                     .with_context(|| format!("reading {}", matrix.display()))?,
@@ -1712,12 +1720,16 @@ fn run_cover(c: CoverCommand, out: &mut impl Write) -> Result<()> {
                         writeln!(out, "problem\t{pr}")?;
                     }
                     anyhow::ensure!(
-                        r.ok(),
+                        r.integrity_ok(),
                         "the bundle {} failed {} check(s)",
                         p.display(),
                         r.problems.len()
                     );
-                    writeln!(out, "bundle_result\tok")?;
+                    writeln!(out, "bundle_result\tintegrity_ok")?;
+                    writeln!(
+                        out,
+                        "authenticated\tno (the parts agree; who made the bundle is not checked)"
+                    )?;
                     read_cover_table(&p.join("table.tsv"))
                 } else {
                     read_cover_table(p)
@@ -1778,7 +1790,7 @@ fn run_cover(c: CoverCommand, out: &mut impl Write) -> Result<()> {
             )?;
             let r = cast::cover_bundle::verify_bundle(&output)?;
             anyhow::ensure!(
-                r.ok(),
+                r.integrity_ok(),
                 "the bundle just written fails its own check: {:?}",
                 r.problems
             );

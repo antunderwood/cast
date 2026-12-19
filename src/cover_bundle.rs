@@ -48,6 +48,38 @@ fn io(path: &Path) -> impl Fn(std::io::Error) -> BundleError + '_ {
     }
 }
 
+/// An accession that may name a file: `[A-Za-z0-9._-]+`, no `..`, not starting with a dot.
+/// Anything else (a slash, a backslash, a space, a dot path) is refused before it reaches a path.
+pub fn valid_accession(a: &str) -> bool {
+    !a.is_empty()
+        && !a.starts_with('.')
+        && !a.contains("..")
+        && a.bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
+}
+
+/// True if `p` is a symbolic link (or cannot be inspected for a reason other than absence).
+fn is_symlink(p: &Path) -> bool {
+    fs::symlink_metadata(p).is_ok_and(|m| m.file_type().is_symlink())
+}
+
+/// Read a file of the bundle as text. Absence is `Ok(None)`; any other failure (permission,
+/// invalid UTF-8, a directory) is an error, never "missing". A symbolic link is refused.
+fn read_opt(p: &Path) -> Result<Option<String>, BundleError> {
+    match fs::symlink_metadata(p) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(io(p)(e)),
+        Ok(m) if m.file_type().is_symlink() => {
+            return Err(BundleError::Bad(format!(
+                "{} is a symbolic link: a bundle holds files only",
+                p.display()
+            )))
+        }
+        Ok(_) => {}
+    }
+    fs::read_to_string(p).map(Some).map_err(io(p))
+}
+
 fn hex(b: &[u8]) -> String {
     b.iter().map(|x| format!("{x:02x}")).collect()
 }
@@ -94,6 +126,13 @@ pub fn make_bundle_with_log(
         None => None,
     };
     let mut rows = Vec::new();
+    for acc in &t.accessions {
+        if !valid_accession(acc) {
+            return Err(BundleError::Bad(format!(
+                "accession {acc:?} is not [A-Za-z0-9._-]+ and cannot name a file"
+            )));
+        }
+    }
     for acc in founder_accessions(&t) {
         let g = t.accessions.iter().position(|a| a == acc).expect("founder");
         let want = &t.meta[g].profile_hash;
@@ -181,16 +220,23 @@ pub struct Report {
 }
 
 impl Report {
-    pub fn ok(&self) -> bool {
+    /// The parts of the bundle agree with each other. This says nothing about who made the
+    /// bundle: a signature is never verified here (see `signature` and `authenticated`).
+    pub fn integrity_ok(&self) -> bool {
         self.problems.is_empty()
+    }
+
+    /// Always false: no signature scheme is fixed, so no bundle is ever authenticated here.
+    pub fn authenticated(&self) -> bool {
+        false
     }
 }
 
 /// Check a bundle directory: integrity only (see the module note).
 pub fn verify_bundle(dir: &Path) -> Result<Report, BundleError> {
     let bad = |m: String| BundleError::Bad(m);
-    let mtext =
-        fs::read_to_string(dir.join("manifest.tsv")).map_err(io(&dir.join("manifest.tsv")))?;
+    let mtext = read_opt(&dir.join("manifest.tsv"))?
+        .ok_or_else(|| bad("manifest.tsv is missing".into()))?;
     let mut lines = mtext.lines();
     if lines.next() != Some(MANIFEST_MAGIC) {
         return Err(bad(
@@ -210,7 +256,9 @@ pub fn verify_bundle(dir: &Path) -> Result<Report, BundleError> {
         } else if l == "accession\tprofile_hash\tfile" {
             in_rows = true;
         } else if let Some((k, v)) = l.split_once('\t') {
-            kv.insert(k.to_string(), v.to_string());
+            if kv.insert(k.to_string(), v.to_string()).is_some() {
+                return Err(bad(format!("manifest.tsv: {k} given twice")));
+            }
         } else {
             return Err(bad(format!("manifest.tsv: bad line {l:?}")));
         }
@@ -222,8 +270,38 @@ pub fn verify_bundle(dir: &Path) -> Result<Report, BundleError> {
     };
     let mut problems = Vec::new();
 
+    // the files of the bundle: nothing else at the root, no symbolic links
+    let mut root: Vec<String> = fs::read_dir(dir)
+        .map_err(io(dir))?
+        .filter_map(|e| e.ok())
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .collect();
+    root.sort();
+    for f in &root {
+        if !matches!(
+            f.as_str(),
+            "manifest.tsv" | "table.tsv" | "log.tsv" | "manifest.sig" | "profiles"
+        ) {
+            problems.push(format!(
+                "{f} is in the bundle root but is not part of a bundle"
+            ));
+        }
+        if is_symlink(&dir.join(f)) {
+            problems.push(format!("{f} is a symbolic link"));
+        }
+    }
+    {
+        let mut seen = BTreeSet::new();
+        for (acc, _, _) in &rows {
+            if !seen.insert(acc.as_str()) {
+                problems.push(format!("the manifest lists {acc} twice"));
+            }
+        }
+    }
+
     // the table
-    let ttext = fs::read_to_string(dir.join("table.tsv")).map_err(io(&dir.join("table.tsv")))?;
+    let ttext =
+        read_opt(&dir.join("table.tsv"))?.ok_or_else(|| bad("table.tsv is missing".into()))?;
     if hex(&Sha256::digest(ttext.as_bytes())) != get("table_sha256")? {
         problems.push("table.tsv does not match table_sha256 of the manifest".into());
     }
@@ -261,8 +339,8 @@ pub fn verify_bundle(dir: &Path) -> Result<Report, BundleError> {
 
     // the log
     let (mut head, mut log_rows) = (None, None);
-    match fs::read_to_string(dir.join("log.tsv")) {
-        Ok(lt) => match kv.get("log_sha256") {
+    match read_opt(&dir.join("log.tsv"))? {
+        Some(lt) => match kv.get("log_sha256") {
             None => problems.push("log.tsv is in the bundle but not in the manifest".into()),
             Some(want) => {
                 if &hex(&Sha256::digest(lt.as_bytes())) != want {
@@ -283,7 +361,7 @@ pub fn verify_bundle(dir: &Path) -> Result<Report, BundleError> {
                 }
             }
         },
-        Err(_) => {
+        None => {
             if kv.contains_key("log_sha256") {
                 problems.push("the manifest names a log but log.tsv is missing".into());
             }
@@ -313,8 +391,20 @@ pub fn verify_bundle(dir: &Path) -> Result<Report, BundleError> {
                 ));
             }
         }
-        if file.contains("..") || file.starts_with('/') {
-            problems.push(format!("{acc}: file path {file:?} leaves the bundle"));
+        if !valid_accession(acc) {
+            problems.push(format!(
+                "{acc:?} is not [A-Za-z0-9._-]+, so it cannot name a file"
+            ));
+            continue;
+        }
+        if file != &format!("profiles/{acc}.castp") {
+            problems.push(format!(
+                "{acc}: file path {file:?} is not profiles/{acc}.castp"
+            ));
+            continue;
+        }
+        if is_symlink(&dir.join(file)) {
+            problems.push(format!("{acc}: {file} is a symbolic link"));
             continue;
         }
         match crate::io::read_profile(&dir.join(file)) {

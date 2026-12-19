@@ -37,8 +37,9 @@ pub const MAX_STRETCH: usize = 1000;
 pub const MAX_LENGTH_DIFFERENCE: usize = 50;
 /// Equal-length stretches with at most this many differences are counted directly.
 pub const DIRECT_LIMIT: usize = 2;
-/// An alignment with more than 1 substitution per `DIVERGENCE_DENOMINATOR` bases
-/// of the longer stretch (more than 20%) is skipped.
+/// A stretch pair with more than 1 substitution per `DIVERGENCE_DENOMINATOR` aligned
+/// bases (more than 20% of the aligned bases) is skipped, whether it was counted directly
+/// or aligned.
 pub const DIVERGENCE_DENOMINATOR: usize = 5;
 
 /// The pairing refused, or an assembly that is not the one a profile came from.
@@ -179,6 +180,12 @@ pub(crate) fn compare_stretches(a: &[u8], b: &[u8]) -> Stretch {
     if ra.len() == rb.len() {
         let diff = ra.iter().zip(&rb).filter(|(x, y)| x != y).count();
         if diff <= DIRECT_LIMIT {
+            // the divergence cap applies here too (record 0009, decision 4): a stretch of
+            // 5 bases with 2 differences is not a clustered SNP, it is not a match
+            if diff * DIVERGENCE_DENOMINATOR > ra.len() {
+                out.outcome = Outcome::Divergent;
+                return out;
+            }
             out.outcome = Outcome::Compared;
             out.substitutions = diff as u64;
             out.aligned = ra.len() as u64;
@@ -186,16 +193,18 @@ pub(crate) fn compare_stretches(a: &[u8], b: &[u8]) -> Stretch {
         }
     }
     let (cost, subs, gaps) = align(&ra, &rb);
-    if subs as usize * DIVERGENCE_DENOMINATOR > ra.len().max(rb.len()) {
+    let gap_bases = (cost - MISMATCH_COST * subs - GAP_OPEN_COST * gaps) / GAP_BASE_COST;
+    // aligned bases: the columns that pair a base of one stretch with a base of the other
+    let aligned = ((ra.len() + rb.len()) as u64 - gap_bases) / 2;
+    // record 0009, decision 4: skip when more than 20% of the aligned bases differ
+    if subs as usize * DIVERGENCE_DENOMINATOR > aligned as usize {
         out.outcome = Outcome::Divergent;
         return out;
     }
-    let gap_bases = (cost - MISMATCH_COST * subs - GAP_OPEN_COST * gaps) / GAP_BASE_COST;
     out.outcome = Outcome::Compared;
     out.substitutions = subs;
     out.gaps = gaps;
-    out.aligned = (ra.len() + rb.len()) as u64 - gap_bases;
-    out.aligned /= 2;
+    out.aligned = aligned;
     out
 }
 
@@ -602,7 +611,45 @@ mod tests {
     #[test]
     fn one_or_two_differences_of_equal_length_are_counted_directly() {
         assert_eq!(cmp("ACGTACGT", "ACGAACGT").substitutions, 1);
-        assert_eq!(cmp("ACGTACGT", "ACCAACGT").substitutions, 2);
+        // 2 of 20 bases (10%) is counted directly
+        let a = "ACGTACGTACGTACGTACGT";
+        let b = "ACCAACGTACGTACGTACGT";
+        assert_eq!(cmp(a, b).substitutions, 2);
+        assert_eq!(cmp(a, b).outcome, Outcome::Compared);
+    }
+
+    #[test]
+    fn the_divergence_cap_applies_to_the_direct_branch_too() {
+        // review finding: 2 of 8 bases (25%) was counted directly, bypassing the 20% rule of
+        // record 0009 decision 4. It is skipped as divergent now; 1 of 8 (12.5%) is counted.
+        let s = cmp("ACGTACGT", "ACCAACGT");
+        assert_eq!((s.outcome, s.substitutions), (Outcome::Divergent, 0));
+        assert_eq!(cmp("ACGTACGT", "ACGAACGT").outcome, Outcome::Compared);
+        // exactly 20% passes, more than 20% does not: 2 of 10 and 2 of 9
+        let ok = cmp("ACGTACGTAC", "ACCAACGTAC");
+        assert_eq!((ok.outcome, ok.substitutions), (Outcome::Compared, 2));
+        let no = cmp("ACGTACGTA", "ACCAACGTA");
+        assert_eq!(no.outcome, Outcome::Divergent);
+    }
+
+    #[test]
+    fn the_divergence_cap_is_a_share_of_the_aligned_bases_not_of_the_longer_stretch() {
+        // 10 aligned bases with 3 substitutions, plus a 20 base insertion in B: 30 percent of
+        // the aligned bases differ, but only 10 percent of the longer stretch (3 of 30)
+        let a = "ACGTACGTAC";
+        let mut b = String::from("ACCTAGGTAA");
+        b.insert_str(5, "GGGGGGGGGGCCCCCCCCCC");
+        let s = cmp(a, &b);
+        assert_eq!(s.outcome, Outcome::Divergent, "{s:?}");
+        // with one substitution the same insertion is counted
+        let mut b = String::from("ACGTACGTAA");
+        b.insert_str(5, "GGGGGGGGGGCCCCCCCCCC");
+        let s = cmp(a, &b);
+        assert_eq!(
+            (s.outcome, s.substitutions, s.gaps),
+            (Outcome::Compared, 1, 1),
+            "{s:?}"
+        );
     }
 
     #[test]

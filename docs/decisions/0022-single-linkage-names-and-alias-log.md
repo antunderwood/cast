@@ -39,3 +39,10 @@ Commands: `cast cover names` (names table and log), `cast cover resolve`, `cast 
 - The release bundle of 0021 carries the log (optional `log.tsv`; manifest pins `log_sha256`, `log_rows` and the head; `cast cover bundle --log`, checked by `cast cover verify`). Integrity only, as before. `name build` and `name assign` of the leader rule are untouched.
 
 - A masked derived-set signature screen is specified as an open item in record 0023 (draft, not implemented, untested at scale).
+
+## Review fixes (2026-12-19)
+
+- The log file is version 2: each field of a row is length prefixed in the hash (version 1 hashed the tab-joined row, so a tab inside a name could make two rows hash alike); version 1 files are still read. Names and dates may not hold whitespace or control characters.
+- Reading a log checks, without the table, that levels are named levels, that an old name is aliased at most once per level, that no alias maps a name to itself and that no chain of aliases cycles; `check_log` adds that the bridge is a registered, unrefused genome of the table or a provisional key. `resolve` stops at a cycle instead of looping.
+- `deposit` refuses an accession that is earlier in the table than a registered member already present.
+- `cluster_table_by_region` computes each exact distance once. `--all-pairs` is the only mode that guarantees no close pair is split: filtered d is not a metric (an independent review counted triangle-inequality violations on about 17 to 32 percent of triples of the real sets, figure still being recomputed), so the region shortcut is measured, not proven. `--levels` accepts only 50, 25, 10 and 5.

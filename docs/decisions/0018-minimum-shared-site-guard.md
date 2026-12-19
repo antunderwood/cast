@@ -70,6 +70,7 @@ principle only.
   data format carries the panel name for that.
 - A flagged low-`n` genome that would have founded is not a founder, so labels of later
   genomes do not depend on it, as for `mixed`.
+- Limits: only SAL, KPN, MTB and SPN have a median; ECO, CJE, SAU and LMO are `unset` and `--min-n-guard` is refused for them (two of the four species of the calibration study have no guard). No panel numbers exist yet for them, so none are entered; the panel script takes `SPECIES=` and can be run for them. The SAL median (3,236,389) comes from diverse complete genomes of the whole species and is lower than the 4.2 million shared sites of Illumina outbreak sets of one lineage; both are right for what they measure, and the guard floor is half of the former.
 - Limits: `cast name migrate` does not re-apply the guard, so a migration drops the flag
   from the records it rebuilds; the public records of `name build` list a low-`n` genome
   without a `mixed` mark in other genomes' lists (the flag lives in its own record, and

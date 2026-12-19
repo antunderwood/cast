@@ -374,7 +374,7 @@ fn a_damaged_table_file_is_refused_with_the_reason() {
         assert!(e.contains(why), "{e:?} should mention {why:?}");
     };
     refuse(
-        good.replacen("#cast_cover_table\t2", "#cast_cover_table\t3", 1),
+        good.replacen("#cast_cover_table\t3", "#cast_cover_table\t9", 1),
         "magic",
     );
     refuse(

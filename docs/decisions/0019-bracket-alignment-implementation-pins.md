@@ -50,6 +50,7 @@ Each item is what the code does and what the tests check.
    indel of another stretch explains the whole difference. In the held-out spike-in this
    was 2 of 60 events (Python) and 2 of 60 (Rust, a different random stream); the Rust
    harness leaves such events out of the truth, checking each by construction.
+9. **Review fixes (2026-12-19).** The divergence rule is a share of the aligned bases, and it is applied to the direct comparison too (the code had used the longer stretch and skipped the rule for 2 or fewer differences). The filter items are the shared sites plus the substituted bracket bases; the wording of record 0009 item 6 was changed to say so, not the code, because numbering every aligned base as a filter item would change the filtered `d` and has not been tested. Open: whether the filter should also count matching bracket bases as items.
 
 ## Consequences
 
