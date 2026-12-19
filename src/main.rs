@@ -235,6 +235,53 @@ enum CoverCommand {
         #[arg(long)]
         median_n: Option<u64>,
     },
+    /// Print the table id and the hash chain of a founder table.
+    ///
+    /// The chain is h_k = SHA-256(h_(k-1), spec version, snapshot, sorted accessions
+    /// of snapshot k). Two labs that hold the same table print the same id. The
+    /// id is stored in the table file and checked when the file is read.
+    Id {
+        /// Table file.
+        table: PathBuf,
+    },
+    /// Compare two tables by their hash chains and find the first differing snapshot.
+    ///
+    /// Equal ids mean equal tables. Otherwise a binary search over the prefix
+    /// hashes finds the first snapshot at which the two differ, and says how many
+    /// comparisons it took. A table that is a prefix of the other is behind, not
+    /// different. Addresses of genomes before the first differing snapshot are the
+    /// same in both tables. This detects a difference; it does not say who is right.
+    Verify {
+        /// First table file.
+        a: PathBuf,
+        /// Second table file.
+        b: PathBuf,
+    },
+    /// Rebuild a table from one snapshot on, keeping every snapshot before it.
+    ///
+    /// The genome list is the whole universe, as for `cast cover build`; its
+    /// genomes before the snapshot must be those of the table. The result is
+    /// identical to a full rebuild and only the tail is computed.
+    Rebuild {
+        /// The table to keep the beginning of.
+        #[arg(long)]
+        table: PathBuf,
+        /// First snapshot to rebuild.
+        #[arg(long)]
+        from_snapshot: u32,
+        /// Distance matrix.
+        #[arg(long)]
+        matrix: PathBuf,
+        /// Genome list (the whole universe).
+        #[arg(long)]
+        genomes: PathBuf,
+        /// Species median n (default: data/min_n.tsv for the table's species).
+        #[arg(long)]
+        median_n: Option<u64>,
+        /// Output table file.
+        #[arg(short, long)]
+        output: PathBuf,
+    },
     /// Compare two addresses in written or spoken form, level by level.
     ///
     /// Prints one line per level: same-cell, contained or apart. Contained is a
@@ -1356,6 +1403,11 @@ fn run_cover(c: CoverCommand, out: &mut impl Write) -> Result<()> {
                 cover::build_ordered(&species, gs, median, |a, b| mat[at[a]][at[b]], &params)?;
             std::fs::write(&output, cover::table_text(&table, cast::SPEC_VERSION))
                 .with_context(|| format!("writing {}", output.display()))?;
+            writeln!(
+                out,
+                "table_id\t{}",
+                cover::table_id(&table, cast::SPEC_VERSION)
+            )?;
             writeln!(out, "genomes\t{}", table.accessions.len())?;
             writeln!(
                 out,
@@ -1440,6 +1492,78 @@ fn run_cover(c: CoverCommand, out: &mut impl Write) -> Result<()> {
                 }
             }
         }
+        CoverCommand::Id { table } => {
+            let (t, spec) = read_cover_table(&table)?;
+            let ch = cover::chain(&t, &spec);
+            writeln!(out, "table_id\t{}", ch.last().map_or("", |x| x.1.as_str()))?;
+            writeln!(out, "spec_version\t{spec}")?;
+            for (snap, h) in &ch {
+                writeln!(out, "snapshot\t{snap}\t{h}")?;
+            }
+        }
+        CoverCommand::Verify { a, b } => {
+            let ((ta, sa), (tb, sb)) = (read_cover_table(&a)?, read_cover_table(&b)?);
+            let (ca, cb) = (cover::chain(&ta, &sa), cover::chain(&tb, &sb));
+            let r = cover::compare_chains(&ca, &cb);
+            let word = match r.relation {
+                cover::ChainRelation::Identical => "identical",
+                cover::ChainRelation::ABehind => "a-behind",
+                cover::ChainRelation::BBehind => "b-behind",
+                cover::ChainRelation::Differ => "differ",
+            };
+            writeln!(out, "result\t{word}")?;
+            if let Some((i, sna, snb)) = r.first_diff {
+                writeln!(out, "first_differing_snapshot_index\t{i}")?;
+                writeln!(out, "snapshot_a\t{sna}")?;
+                writeln!(out, "snapshot_b\t{snb}")?;
+            }
+            writeln!(out, "comparisons\t{}", r.comparisons)?;
+        }
+        CoverCommand::Rebuild {
+            table,
+            from_snapshot,
+            matrix,
+            genomes,
+            median_n,
+            output,
+        } => {
+            let (old, spec) = read_cover_table(&table)?;
+            let median = median_n
+                .or_else(|| cast::minn::median_n(&old.species))
+                .with_context(|| {
+                    format!(
+                        "species {:?} has no minimum-n value; give --median-n",
+                        old.species
+                    )
+                })?;
+            let (names, mat) = cover::read_matrix(
+                &std::fs::read_to_string(&matrix)
+                    .with_context(|| format!("reading {}", matrix.display()))?,
+            )?;
+            let gs = cover::read_genomes(
+                &std::fs::read_to_string(&genomes)
+                    .with_context(|| format!("reading {}", genomes.display()))?,
+            )?;
+            let at: std::collections::BTreeMap<&str, usize> = names
+                .iter()
+                .enumerate()
+                .map(|(i, a)| (a.as_str(), i))
+                .collect();
+            for g in &gs {
+                anyhow::ensure!(
+                    at.contains_key(g.key.accession.as_str()),
+                    "genome {} is not in the matrix",
+                    g.key.accession
+                );
+            }
+            let (new, kept) =
+                cover::rebuild_tail(&old, from_snapshot, gs, median, |a, b| mat[at[a]][at[b]])?;
+            std::fs::write(&output, cover::table_text(&new, &spec))
+                .with_context(|| format!("writing {}", output.display()))?;
+            writeln!(out, "table_id\t{}", cover::table_id(&new, &spec))?;
+            writeln!(out, "kept\t{kept}")?;
+            writeln!(out, "rebuilt\t{}", new.accessions.len() - kept)?;
+        }
         CoverCommand::Relate { a, b, levels } => {
             let (pa, pb) = (cover::parse(&a, levels)?, cover::parse(&b, levels)?);
             let rels = cover::relate_text(&pa, &pb);
@@ -1455,4 +1579,10 @@ fn run_cover(c: CoverCommand, out: &mut impl Write) -> Result<()> {
         }
     }
     Ok(())
+}
+
+fn read_cover_table(path: &std::path::Path) -> Result<(cast::cover::Table, String)> {
+    Ok(cast::cover::read_table_text(
+        &std::fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))?,
+    )?)
 }

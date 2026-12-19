@@ -737,7 +737,7 @@ at least:
   (`tests/cover_props.rs`); table order, refusal, provisional queries, append merges and
   the table file (`tests/cover_rules.rs`, `tests/cover_cli.rs`); and the counts of
   unlinked close pairs measured on real filtered d, pinned as measured and not as a
-  proof (`tests/cover_real.rs`);
+  proof (`tests/cover_real.rs`); and the table id chain, verify and tail rebuild with a golden file including a fault case (`tests/cover_chain.rs`);
 
 This suite is the real deliverable of the spec. Without it, two implementations will
 diverge silently and the whole premise fails.

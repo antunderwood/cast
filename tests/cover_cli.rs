@@ -251,5 +251,111 @@ fn a_table_for_another_spec_version_or_a_missing_founder_distance_is_refused() {
         s(&q),
     ])
     .unwrap_err();
-    assert!(e.contains("across versions is refused"), "{e}");
+    // the spec version is in the chain, so an edited version fails the id first
+    assert!(
+        e.contains("across versions is refused") || e.contains("table_id does not match"),
+        "{e}"
+    );
+}
+
+#[test]
+fn id_verify_and_rebuild_commands() {
+    let d = work("chain");
+    // five snapshots of the 39 genomes; the second list differs from snapshot 3 on
+    let m = fs::read_to_string(matrix()).unwrap();
+    let names: Vec<&str> = m.lines().next().unwrap().split('\t').skip(1).collect();
+    let list = |snap_of: &dyn Fn(usize) -> usize| {
+        let mut t = String::from("accession\tsnapshot\tpublic_date\tn\tmixed\n");
+        for (i, a) in names.iter().enumerate() {
+            t.push_str(&format!(
+                "{a}\t{}\t2025-01-{:02}\t4000000\t0\n",
+                snap_of(i),
+                i + 1
+            ));
+        }
+        t
+    };
+    let (ga, gb) = (d.join("ga.tsv"), d.join("gb.tsv"));
+    fs::write(&ga, list(&|i| i / 8 + 1)).unwrap();
+    // genome 20 arrives a snapshot later in the second list
+    fs::write(&gb, list(&|i| if i == 20 { 5 } else { i / 8 + 1 })).unwrap();
+    let build = |g: &Path, out: &Path| {
+        cast(&[
+            "cover",
+            "build",
+            "--matrix",
+            s(&matrix()),
+            "--genomes",
+            s(g),
+            "--species",
+            "KPN",
+            "--median-n",
+            "4000000",
+            "-o",
+            s(out),
+        ])
+        .unwrap()
+    };
+    let (ta, tb) = (d.join("ta.tsv"), d.join("tb.tsv"));
+    let oa = build(&ga, &ta);
+    build(&gb, &tb);
+    let id_a = oa
+        .lines()
+        .find_map(|l| l.strip_prefix("table_id\t"))
+        .unwrap();
+    let ida = cast(&["cover", "id", s(&ta)]).unwrap();
+    assert!(ida.contains(&format!("table_id\t{id_a}")), "{ida}");
+    assert_eq!(ida.matches("snapshot\t").count(), 5);
+    // identical to itself
+    let v = cast(&["cover", "verify", s(&ta), s(&ta)]).unwrap();
+    assert!(v.contains("result\tidentical"), "{v}");
+    // the two lists differ first at snapshot 3 (index 2)
+    let v = cast(&["cover", "verify", s(&ta), s(&tb)]).unwrap();
+    assert!(v.contains("result\tdiffer"), "{v}");
+    assert!(v.contains("first_differing_snapshot_index\t2"), "{v}");
+    // rebuild b from snapshot 3 on gives exactly the table a full build of b gives
+    let tc = d.join("tc.tsv");
+    let r = cast(&[
+        "cover",
+        "rebuild",
+        "--table",
+        s(&ta),
+        "--from-snapshot",
+        "3",
+        "--matrix",
+        s(&matrix()),
+        "--genomes",
+        s(&gb),
+        "--output",
+        s(&tc),
+    ])
+    .unwrap();
+    assert!(r.contains("kept\t16"), "{r}");
+    assert!(r.contains("rebuilt\t23"), "{r}");
+    assert_eq!(fs::read(&tb).unwrap(), fs::read(&tc).unwrap());
+    // rebuilding from snapshot 4 would keep a genome (20) that moved: refused
+    let e = cast(&[
+        "cover",
+        "rebuild",
+        "--table",
+        s(&ta),
+        "--from-snapshot",
+        "4",
+        "--matrix",
+        s(&matrix()),
+        "--genomes",
+        s(&gb),
+        "--output",
+        s(&d.join("td.tsv")),
+    ])
+    .unwrap_err();
+    assert!(
+        e.contains("differs from the table before snapshot 4"),
+        "{e}"
+    );
+    // a table whose file was edited fails its own id
+    let text = fs::read_to_string(&ta).unwrap();
+    fs::write(d.join("te.tsv"), text.replacen(id_a, &"0".repeat(64), 1)).unwrap();
+    let e = cast(&["cover", "id", s(&d.join("te.tsv"))]).unwrap_err();
+    assert!(e.contains("table_id does not match"), "{e}");
 }

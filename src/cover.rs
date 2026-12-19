@@ -179,6 +179,31 @@ pub struct Table {
     pub primary: Vec<Vec<Option<usize>>>,
 }
 
+/// The greedy step for one level: walk genomes `start..eligible.len()` in table order. A
+/// genome with no earlier founder within `s` founds a cell; otherwise its primary is the
+/// earliest founder within `s`. `f` and `p` already hold the decisions for `0..start`.
+fn extend_level<F: Fn(usize, usize) -> u32>(
+    f: &mut Vec<usize>,
+    p: &mut [Option<usize>],
+    start: usize,
+    eligible: &[bool],
+    d: &F,
+    s: u32,
+) {
+    for g in start..eligible.len() {
+        if !eligible[g] {
+            continue;
+        }
+        match f.iter().find(|&&x| d(g, x) <= s) {
+            Some(&x) => p[g] = Some(x),
+            None => {
+                f.push(g);
+                p[g] = Some(g);
+            }
+        }
+    }
+}
+
 /// Build the table from genomes in table order. `d(a, b)` is the filtered distance of
 /// positions `a` and `b`; `eligible[g]` is false for a genome refused by `registration`.
 /// Cost: genomes times founders, per level.
@@ -196,18 +221,7 @@ pub fn build_table<F: Fn(usize, usize) -> u32>(
         let s = params.sep(li);
         let mut f: Vec<usize> = Vec::new();
         let mut p: Vec<Option<usize>> = vec![None; n];
-        for g in 0..n {
-            if !eligible[g] {
-                continue;
-            }
-            match f.iter().find(|&&x| d(g, x) <= s) {
-                Some(&x) => p[g] = Some(x),
-                None => {
-                    f.push(g);
-                    p[g] = Some(g);
-                }
-            }
-        }
+        extend_level(&mut f, &mut p, 0, eligible, &d, s);
         founders.push(f);
         primary.push(p);
     }
@@ -725,6 +739,11 @@ pub fn table_text(t: &Table, spec_version: &str) -> String {
     line("separation", format!("{}/{}", p.sep_num, p.sep_den));
     line("refuse_low_n", format!("{}/{}", p.low_n_num, p.low_n_den));
     line("refuse_mixed", p.refuse_mixed.to_string());
+    let ch = chain(t, spec_version);
+    line("table_id", ch.last().map_or(String::new(), |x| x.1.clone()));
+    for (snap, h) in &ch {
+        line(&format!("chain_s{snap}"), h.clone());
+    }
     for (li, f) in t.founders.iter().enumerate() {
         let names: Vec<&str> = f.iter().map(|&g| t.accessions[g].as_str()).collect();
         line(&format!("founders_t{}", p.levels[li]), names.join(","));
@@ -925,18 +944,36 @@ pub fn read_table_text(text: &str) -> Result<(Table, String), CoverError> {
         founders.push(f);
         primary.push(p);
     }
-    Ok((
-        Table {
-            params,
-            species: get("species")?.to_string(),
-            version,
-            accessions,
-            meta,
-            founders,
-            primary,
-        },
-        get("spec_version")?.to_string(),
-    ))
+    let table = Table {
+        params,
+        species: get("species")?.to_string(),
+        version,
+        accessions,
+        meta,
+        founders,
+        primary,
+    };
+    // the chain is derived from the genome list; a stored chain that does not match it
+    // means the list or the chain was edited
+    let spec = get("spec_version")?.to_string();
+    let ch = chain(&table, &spec);
+    let id = ch.last().map_or(String::new(), |x| x.1.clone());
+    if get("table_id")? != id {
+        return Err(bad(
+            "table_id does not match the genome list: the list or the id was edited".into(),
+        ));
+    }
+    for (snap, h) in &ch {
+        if get(&format!("chain_s{snap}"))? != h {
+            return Err(bad(format!(
+                "chain at snapshot {snap} does not match the genome list"
+            )));
+        }
+    }
+    if kv.keys().filter(|k| k.starts_with("chain_s")).count() != ch.len() {
+        return Err(bad("the chain names a snapshot that has no genome".into()));
+    }
+    Ok((table, spec))
 }
 
 // ------------------------------------------------------------------ input files
@@ -1020,6 +1057,210 @@ pub fn read_genomes(text: &str) -> Result<Vec<GenomeIn>, CoverError> {
         });
     }
     Ok(out)
+}
+
+// ------------------------------------------------------------------ hash chain of table ids
+
+use sha2::{Digest, Sha256};
+
+fn hex(b: &[u8]) -> String {
+    b.iter().map(|x| format!("{x:02x}")).collect()
+}
+
+/// The hash chain of a table, one entry per snapshot in increasing snapshot order:
+/// `h_k = SHA-256(h_(k-1) || spec version || snapshot || sorted accessions of snapshot k)`,
+/// with `h_0` of 32 zero bytes and every string and count length-prefixed (big endian), so
+/// no two different inputs give the same bytes. The accession lists include refused
+/// genomes: the chain names the universe, not the registered subset. Returns the snapshot
+/// number and the lowercase hex of each `h_k`. The last entry is the table id.
+pub fn chain(t: &Table, spec_version: &str) -> Vec<(u32, String)> {
+    let mut by_snapshot: BTreeMap<u32, Vec<&str>> = BTreeMap::new();
+    for (a, m) in t.accessions.iter().zip(&t.meta) {
+        by_snapshot.entry(m.snapshot).or_default().push(a);
+    }
+    let mut prev = [0u8; 32];
+    let mut out = Vec::new();
+    for (snap, mut accs) in by_snapshot {
+        accs.sort_unstable();
+        let mut h = Sha256::new();
+        h.update(prev);
+        h.update((spec_version.len() as u32).to_be_bytes());
+        h.update(spec_version.as_bytes());
+        h.update(snap.to_be_bytes());
+        h.update((accs.len() as u64).to_be_bytes());
+        for a in accs {
+            h.update((a.len() as u32).to_be_bytes());
+            h.update(a.as_bytes());
+        }
+        prev = h.finalize().into();
+        out.push((snap, hex(&prev)));
+    }
+    out
+}
+
+/// The table id: the last hash of the chain (empty for a table with no genomes).
+pub fn table_id(t: &Table, spec_version: &str) -> String {
+    chain(t, spec_version)
+        .pop()
+        .map_or_else(String::new, |(_, h)| h)
+}
+
+/// How two chains relate.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ChainRelation {
+    Identical,
+    /// A is a proper prefix of B: A is behind and can append.
+    ABehind,
+    /// B is a proper prefix of A.
+    BBehind,
+    /// They differ at a snapshot that both hold.
+    Differ,
+}
+
+/// The result of comparing two chains by binary search over the prefix hashes.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ChainCompare {
+    pub relation: ChainRelation,
+    /// For `Differ`: the 0-based index of the first differing snapshot, and the snapshot
+    /// numbers of A and B there.
+    pub first_diff: Option<(usize, u32, u32)>,
+    /// Hash comparisons made (at most `1 + ceil(log2(common length))`).
+    pub comparisons: usize,
+}
+
+/// Compare two chains. A prefix hash covers everything before it, so equality at index `k`
+/// means equality at every earlier index, and the first difference is found by binary search.
+pub fn compare_chains(a: &[(u32, String)], b: &[(u32, String)]) -> ChainCompare {
+    let l = a.len().min(b.len());
+    let mut comparisons = 0;
+    if l > 0 {
+        comparisons += 1;
+        if a[l - 1].1 != b[l - 1].1 {
+            let (mut lo, mut hi) = (0, l - 1); // differs at hi
+            while lo < hi {
+                let mid = (lo + hi) / 2;
+                comparisons += 1;
+                if a[mid].1 == b[mid].1 {
+                    lo = mid + 1;
+                } else {
+                    hi = mid;
+                }
+            }
+            return ChainCompare {
+                relation: ChainRelation::Differ,
+                first_diff: Some((lo, a[lo].0, b[lo].0)),
+                comparisons,
+            };
+        }
+    }
+    let relation = match a.len().cmp(&b.len()) {
+        std::cmp::Ordering::Equal => ChainRelation::Identical,
+        std::cmp::Ordering::Less => ChainRelation::ABehind,
+        std::cmp::Ordering::Greater => ChainRelation::BBehind,
+    };
+    ChainCompare {
+        relation,
+        first_diff: None,
+        comparisons,
+    }
+}
+
+/// Rebuild a table from snapshot `from_snapshot` on, keeping everything before it. `genomes`
+/// is the whole universe (the same list a full build would take); the genomes of earlier
+/// snapshots must be exactly those of `old`, so the kept part is the same by construction.
+/// The result equals a full rebuild, byte for byte, and costs only the tail. `old` must be a
+/// table built from a snapshot (founders in increasing position), not a merged table.
+pub fn rebuild_tail<F: Fn(&str, &str) -> u32>(
+    old: &Table,
+    from_snapshot: u32,
+    genomes: Vec<GenomeIn>,
+    median_n: u64,
+    dist: F,
+) -> Result<(Table, usize), CoverError> {
+    let mut genomes = genomes;
+    genomes.sort_by(|a, b| a.key.cmp(&b.key));
+    for w in genomes.windows(2) {
+        if w[0].key.accession == w[1].key.accession {
+            return Err(CoverError::DuplicateAccession(w[0].key.accession.clone()));
+        }
+    }
+    if old
+        .founders
+        .iter()
+        .any(|f| f.windows(2).any(|w| w[0] >= w[1]))
+    {
+        return Err(CoverError::File(
+            "a merged table cannot be rebuilt from a snapshot".into(),
+        ));
+    }
+    let kept = old
+        .meta
+        .iter()
+        .take_while(|m| m.snapshot < from_snapshot)
+        .count();
+    let prefix: Vec<&GenomeIn> = genomes
+        .iter()
+        .take_while(|g| g.key.snapshot < from_snapshot)
+        .collect();
+    let same = prefix.len() == kept
+        && prefix
+            .iter()
+            .zip(&old.accessions)
+            .zip(&old.meta)
+            .all(|((g, a), m)| {
+                g.key.accession == *a
+                    && g.key.snapshot == m.snapshot
+                    && g.key.public_date == m.public_date
+            });
+    if !same {
+        return Err(CoverError::File(format!(
+            "the genome list differs from the table before snapshot {from_snapshot}: \
+             rebuild from an earlier snapshot"
+        )));
+    }
+    let refused: Vec<Option<Refusal>> = genomes
+        .iter()
+        .map(|g| old.params.registration(g.n, median_n, g.mixed).err())
+        .collect();
+    let eligible: Vec<bool> = refused.iter().map(Option::is_none).collect();
+    let accessions: Vec<String> = genomes.iter().map(|g| g.key.accession.clone()).collect();
+    let n = accessions.len();
+    let d = |a: usize, b: usize| dist(&accessions[a], &accessions[b]);
+    let mut founders = Vec::new();
+    let mut primary = Vec::new();
+    for li in 0..old.params.levels.len() {
+        let mut f: Vec<usize> = old.founders[li]
+            .iter()
+            .copied()
+            .filter(|&x| x < kept)
+            .collect();
+        let mut p: Vec<Option<usize>> = old.primary[li][..kept].to_vec();
+        p.resize(n, None);
+        extend_level(&mut f, &mut p, kept, &eligible, &d, old.params.sep(li));
+        founders.push(f);
+        primary.push(p);
+    }
+    let meta = genomes
+        .iter()
+        .zip(refused)
+        .map(|(g, refused)| Meta {
+            snapshot: g.key.snapshot,
+            public_date: g.key.public_date.clone(),
+            refused,
+        })
+        .collect();
+    Ok((
+        Table {
+            params: old.params.clone(),
+            species: old.species.clone(),
+            version: old.version,
+            accessions,
+            meta,
+            founders,
+            primary,
+        },
+        kept,
+    ))
 }
 
 #[cfg(test)]

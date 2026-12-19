@@ -1,0 +1,290 @@
+//! The hash chain of table ids, `verify` by binary search, and the tail rebuild.
+//!
+//! Real data: the 39 genome Klebsiella matrix (filtered d on public assemblies), split into
+//! five snapshots of eight genomes (the last has seven). The snapshot split is ours.
+//! A fixture, `tests/expected/cover_chain_golden.txt`, pins the chain bytes and a fault case.
+// Index loops over a matrix read clearer than iterator chains here.
+#![allow(clippy::needless_range_loop)]
+
+use cast::cover::*;
+use std::fs;
+use std::path::Path;
+
+const SPEC: &str = "cast:1-dev.1";
+const MEDIAN: u64 = 4_000_000;
+
+fn matrix() -> (Vec<String>, Vec<Vec<u32>>) {
+    let p = format!(
+        "{}/tests/expected/cover_kleb39_matrix.tsv",
+        env!("CARGO_MANIFEST_DIR")
+    );
+    read_matrix(&fs::read_to_string(p).unwrap()).unwrap()
+}
+
+/// Genomes in matrix order, snapshot `snap_of(i)`, dates ascending.
+fn genomes(names: &[String], snap_of: impl Fn(usize) -> u32) -> Vec<GenomeIn> {
+    names
+        .iter()
+        .enumerate()
+        .map(|(i, a)| GenomeIn {
+            key: GenomeKey {
+                snapshot: snap_of(i),
+                public_date: format!("2025-01-{:02}", i + 1),
+                accession: a.clone(),
+            },
+            n: MEDIAN,
+            mixed: false,
+        })
+        .collect()
+}
+
+fn build(names: &[String], m: &[Vec<u32>], gs: Vec<GenomeIn>) -> Table {
+    let at: std::collections::BTreeMap<&str, usize> = names
+        .iter()
+        .enumerate()
+        .map(|(i, a)| (a.as_str(), i))
+        .collect();
+    build_ordered(
+        "KPN",
+        gs,
+        MEDIAN,
+        |a, b| m[at[a]][at[b]],
+        &Params::default(),
+    )
+    .unwrap()
+}
+
+struct Rng(u64);
+impl Rng {
+    fn next(&mut self) -> u64 {
+        self.0 ^= self.0 >> 12;
+        self.0 ^= self.0 << 25;
+        self.0 ^= self.0 >> 27;
+        self.0.wrapping_mul(0x2545F4914F6CDD1D)
+    }
+    fn below(&mut self, n: u64) -> u64 {
+        self.next() % n
+    }
+}
+
+fn shuffle<T>(v: &mut [T], r: &mut Rng) {
+    for i in (1..v.len()).rev() {
+        v.swap(i, r.below(i as u64 + 1) as usize);
+    }
+}
+
+fn snap5(i: usize) -> u32 {
+    (i / 8 + 1) as u32
+}
+
+#[test]
+fn input_order_never_matters_only_the_key() {
+    let (names, m) = matrix();
+    let base = table_text(&build(&names, &m, genomes(&names, snap5)), SPEC);
+    let mut r = Rng(3);
+    for _ in 0..20 {
+        let mut gs = genomes(&names, snap5);
+        shuffle(&mut gs, &mut r);
+        assert_eq!(table_text(&build(&names, &m, gs), SPEC), base);
+    }
+}
+
+fn golden() -> String {
+    let (names, m) = matrix();
+    let ok = build(&names, &m, genomes(&names, snap5));
+    // The fault case: a node that took the genomes of snapshots 3 to 5 in another order
+    // (the last 23 genomes shuffled among those positions, so the snapshot membership
+    // changes from snapshot 3 on).
+    let mut moved: Vec<usize> = (16..39).collect();
+    let mut r = Rng(11);
+    shuffle(&mut moved, &mut r);
+    let snap_of = |i: usize| -> u32 {
+        if i < 16 {
+            snap5(i)
+        } else {
+            snap5(moved[i - 16])
+        }
+    };
+    // the dates follow the position, as they would for a node that numbered by arrival
+    let bad = build(&names, &m, genomes(&names, snap_of));
+    let mut s = String::new();
+    for (label, t) in [("ok", &ok), ("shuffled", &bad)] {
+        for (snap, h) in chain(t, SPEC) {
+            s.push_str(&format!("{label}\t{snap}\t{h}\n"));
+        }
+        s.push_str(&format!("{label}\ttable_id\t{}\n", table_id(t, SPEC)));
+    }
+    let c = compare_chains(&chain(&ok, SPEC), &chain(&bad, SPEC));
+    s.push_str(&format!(
+        "fault\t{:?}\t{:?}\t{}\n",
+        c.relation,
+        c.first_diff.map(|x| x.0),
+        c.comparisons
+    ));
+    s
+}
+
+#[test]
+fn chain_matches_the_golden_file_and_the_fault_case_is_found() {
+    let got = golden();
+    let p = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/expected/cover_chain_golden.txt");
+    let want = fs::read_to_string(&p).unwrap_or_default();
+    assert_eq!(
+        got, want,
+        "the chain bytes changed: the encoding of the chain is part of the spec version"
+    );
+}
+
+#[test]
+fn a_shuffled_tail_changes_the_id_from_the_divergence_on_and_nothing_before() {
+    let (names, m) = matrix();
+    let ok = build(&names, &m, genomes(&names, snap5));
+    let mut moved: Vec<usize> = (16..39).collect();
+    shuffle(&mut moved, &mut Rng(11));
+    let snap_of = |i: usize| {
+        if i < 16 {
+            snap5(i)
+        } else {
+            snap5(moved[i - 16])
+        }
+    };
+    let bad = build(&names, &m, genomes(&names, snap_of));
+    let (ca, cb) = (chain(&ok, SPEC), chain(&bad, SPEC));
+    assert_ne!(table_id(&ok, SPEC), table_id(&bad, SPEC));
+    assert_eq!(ca[..2], cb[..2], "snapshots 1 and 2 are the same");
+    let c = compare_chains(&ca, &cb);
+    assert_eq!(c.relation, ChainRelation::Differ);
+    assert_eq!(c.first_diff.map(|x| x.0), Some(2));
+    // addresses of every genome in the shared snapshots are the same under both tables
+    let reg = |t: &Table, a: &str| {
+        let g = t.accessions.iter().position(|x| x == a).unwrap();
+        let ix = |x: &str| names.iter().position(|n| n == x).unwrap();
+        render(
+            t,
+            &t.address_registered(g, |x| m[ix(a)][ix(&t.accessions[x])]),
+        )
+    };
+    for a in names.iter().take(16) {
+        assert_eq!(reg(&ok, a), reg(&bad, a), "address of {a} changed");
+    }
+}
+
+#[test]
+fn binary_search_finds_the_first_difference_in_at_most_one_plus_log2_comparisons() {
+    // 1,000 injected differences in chains of 40 snapshots
+    let mut r = Rng(5);
+    let mk = |len: usize| -> Vec<(u32, String)> {
+        (0..len)
+            .map(|i| (i as u32 + 1, format!("{:064x}", i)))
+            .collect()
+    };
+    for _ in 0..1000 {
+        let len = 40;
+        let a = mk(len);
+        let k = r.below(len as u64) as usize;
+        // a difference at k changes every later prefix hash (that is what a chain does)
+        let b: Vec<(u32, String)> = a
+            .iter()
+            .enumerate()
+            .map(|(i, x)| {
+                if i >= k {
+                    (x.0, format!("{:064x}", 1000 + i))
+                } else {
+                    x.clone()
+                }
+            })
+            .collect();
+        let c = compare_chains(&a, &b);
+        assert_eq!(c.relation, ChainRelation::Differ);
+        assert_eq!(c.first_diff.map(|x| x.0), Some(k));
+        assert!(c.comparisons <= 1 + 6, "{} comparisons", c.comparisons);
+    }
+    // identical, behind, ahead, empty
+    let a = mk(10);
+    assert_eq!(compare_chains(&a, &a).relation, ChainRelation::Identical);
+    assert_eq!(compare_chains(&a[..6], &a).relation, ChainRelation::ABehind);
+    assert_eq!(compare_chains(&a, &a[..6]).relation, ChainRelation::BBehind);
+    assert_eq!(compare_chains(&[], &a).relation, ChainRelation::ABehind);
+    assert_eq!(compare_chains(&[], &[]).relation, ChainRelation::Identical);
+}
+
+#[test]
+fn a_chain_covers_the_spec_version_and_every_accession() {
+    let (names, m) = matrix();
+    let t = build(&names, &m, genomes(&names, snap5));
+    let id = table_id(&t, SPEC);
+    assert_ne!(
+        id,
+        table_id(&t, "cast:1-dev.2"),
+        "the spec version is in the chain"
+    );
+    let mut t2 = t.clone();
+    t2.accessions[20].push('x');
+    assert_ne!(id, table_id(&t2, SPEC), "an accession is in the chain");
+    // the same snapshots in a different order of accessions inside a snapshot: same id
+    let mut t3 = t.clone();
+    t3.accessions.swap(1, 2);
+    t3.meta.swap(1, 2);
+    assert_eq!(
+        id,
+        table_id(&t3, SPEC),
+        "order inside a snapshot is by accession"
+    );
+}
+
+#[test]
+fn tail_rebuild_equals_a_full_rebuild_byte_for_byte() {
+    let (names, m) = matrix();
+    let at: std::collections::BTreeMap<&str, usize> = names
+        .iter()
+        .enumerate()
+        .map(|(i, a)| (a.as_str(), i))
+        .collect();
+    let full = build(&names, &m, genomes(&names, snap5));
+    let want = table_text(&full, SPEC);
+    for from in 1..=5u32 {
+        let (rebuilt, kept) = rebuild_tail(&full, from, genomes(&names, snap5), MEDIAN, |a, b| {
+            m[at[a]][at[b]]
+        })
+        .unwrap();
+        assert_eq!(kept, ((from - 1) * 8) as usize);
+        assert_eq!(table_text(&rebuilt, SPEC), want, "from snapshot {from}");
+    }
+    // a node that is behind (snapshots 1 to 3 only) appends 4 and 5 and gets the full table
+    let behind = build(
+        &names,
+        &m,
+        genomes(&names, snap5)
+            .into_iter()
+            .filter(|g| g.key.snapshot <= 3)
+            .collect(),
+    );
+    let c = compare_chains(&chain(&behind, SPEC), &chain(&full, SPEC));
+    assert_eq!(c.relation, ChainRelation::ABehind);
+    let (caught_up, kept) = rebuild_tail(&behind, 4, genomes(&names, snap5), MEDIAN, |a, b| {
+        m[at[a]][at[b]]
+    })
+    .unwrap();
+    assert_eq!(kept, 24);
+    assert_eq!(table_text(&caught_up, SPEC), want);
+    // a different past is refused
+    let mut moved = genomes(&names, snap5);
+    moved[3].key.snapshot = 4;
+    assert!(rebuild_tail(&full, 4, moved, MEDIAN, |a, b| m[at[a]][at[b]]).is_err());
+}
+
+#[test]
+fn an_edited_table_file_fails_its_own_id() {
+    let (names, m) = matrix();
+    let t = build(&names, &m, genomes(&names, snap5));
+    let text = table_text(&t, SPEC);
+    assert!(read_table_text(&text).is_ok());
+    let id = table_id(&t, SPEC);
+    let e = read_table_text(&text.replacen(&id, &"0".repeat(64), 1)).unwrap_err();
+    assert!(e.to_string().contains("table_id"), "{e}");
+    // change a snapshot of one genome row (the id no longer matches the list)
+    let row = format!("{}\t2\t", names[10]);
+    let edited = text.replacen(&row, &format!("{}\t3\t", names[10]), 1);
+    assert_ne!(edited, text);
+    assert!(read_table_text(&edited).is_err());
+}
