@@ -150,8 +150,12 @@ Established on simulated data, to be confirmed on real data:
 
 - Within a lineage, `d` never overcounts relative to the true number of substitutions
   in shared sequence.
-- `d` undercounts by one when two substitutions fall within `F` bases of each other,
-  because both sites are destroyed. Undercounting rises with divergence.
+- `d` undercounts by two when two substitutions fall within `F` bases of each other:
+  each lies in the other's flank, so both sites are destroyed and neither
+  substitution is counted (`tests/bracket_conformance.rs`, exact `d` 0 for two SNPs
+  1 to 15 bases apart; corrected from "one", 2026-12-19). Undercounting rises with
+  divergence. Bracket alignment (record 0009, draft) counts them in the direct
+  confirming comparison; names, sketches and indexes stay on exact sites.
 - Across species boundaries only a fraction of sites are shared and recall roughly
   halves. CAST is a within-species method.
 
@@ -714,6 +718,12 @@ at least:
 - sketch reproducibility, bit for bit, from the same profile;
 - name convergence: the same snapshot in any input order yields the same labels, and
   a later snapshot never changes a label already given;
+- bracket alignment (record 0009, draft): two SNPs 1 to 15 bases apart, a SNP beside
+  an indel, an insertion plus a deletion, reversed contigs, and an ambiguity code
+  between anchors, with the figures fixed (`tests/bracket_conformance.rs`);
+  `d(A, B) = d(B, A)`, determinism, `d(A, A) = 0` and invariance under contig order,
+  orientation and case (`tests/bracket_props.rs`); the spike-in acceptance tests F1 to
+  F5 (`tests/flank_spike.rs`);
 - single-copy before the mask (record 0007): a genome with a two-copy repeat, three
   bases of one copy masked, has no site of the other copy, and masking the other
   copy instead gives profiles that agree at every shared site

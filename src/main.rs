@@ -64,6 +64,33 @@ enum Command {
         #[arg(long)]
         alpha: Option<f64>,
     },
+    /// d and n for one pair with bracket alignment (R2, record 0009), as TSV.
+    ///
+    /// The confirming comparison (SPEC 7.7): the shared sites of the two profiles
+    /// are anchors, and the bases between neighbouring anchors are compared, so a
+    /// SNP that lies within 15 bases of another variant is counted too. Needs the
+    /// assemblies the profiles were made from; give the masked assemblies (SPEC
+    /// 7.2) so that a base the reads do not support is N. Names, sketches and
+    /// indexes stay on exact sites. d_exact and n_exact are the values of `cast
+    /// dist` without the filter; d and n add the bracket substitutions and the
+    /// aligned bases; d_filtered and n_filtered are after the recombination filter
+    /// (SPEC 4) over all compared positions. Skipped brackets are counted by reason.
+    Bracket {
+        /// Profile of the first assembly.
+        profile_a: PathBuf,
+        /// The first assembly (FASTA).
+        assembly_a: PathBuf,
+        /// Profile of the second assembly.
+        profile_b: PathBuf,
+        /// The second assembly (FASTA).
+        assembly_b: PathBuf,
+        /// Filter window, in compared positions [default: 1000].
+        #[arg(long)]
+        window: Option<u64>,
+        /// Filter family-wise error rate [default: 0.001].
+        #[arg(long)]
+        alpha: Option<f64>,
+    },
     /// Make a site-keyed sketch (SPEC 5) from one profile file.
     ///
     /// The sketch keeps the profile's sites whose identifier hash is in the lowest
@@ -626,6 +653,62 @@ fn run() -> Result<()> {
                 writeln!(out, "removed_masked\t{}", counts.removed_masked)?;
             }
             writeln!(out, "sites\t{}", counts.sites)?;
+        }
+        Command::Bracket {
+            profile_a,
+            assembly_a,
+            profile_b,
+            assembly_b,
+            window,
+            alpha,
+        } => {
+            let params = cast::FilterParams::new(
+                window.unwrap_or(cast::DEFAULT_WINDOW),
+                alpha.unwrap_or(cast::DEFAULT_ALPHA),
+            )?;
+            let pa = cast::read_profile(&profile_a)?;
+            let pb = cast::read_profile(&profile_b)?;
+            let seqs = |path: &PathBuf| -> Result<Vec<Vec<u8>>> {
+                Ok(cast::read_assembly(path)?
+                    .into_iter()
+                    .map(|c| c.seq)
+                    .collect())
+            };
+            let (sa, sb) = (seqs(&assembly_a)?, seqs(&assembly_b)?);
+            let r = cast::bracket::bracket_distance(&pa, &sa, &pb, &sb, &params)
+                .context("comparing with bracket alignment")?;
+            writeln!(
+                out,
+                "spec_version\ta_hash\tb_hash\td_exact\tn_exact\td\tn\td_filtered\tn_filtered\t\
+                 masked_positions\tmasked_differences\tbracket_substitutions\tindel_events\t\
+                 aligned_bases\tbrackets_compared\tskipped_too_long\tskipped_length_difference\t\
+                 skipped_divergent\tskipped_ambiguous_indel\tw\talpha"
+            )?;
+            writeln!(
+                out,
+                "{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}",
+                pa.spec_version(),
+                pa.hash(),
+                pb.hash(),
+                r.exact.d,
+                r.exact.n,
+                r.unfiltered.d,
+                r.unfiltered.n,
+                r.filtered.d,
+                r.filtered.n,
+                r.masked_positions,
+                r.masked_differences,
+                r.bracket_substitutions,
+                r.indel_events,
+                r.aligned_bases,
+                r.brackets_compared,
+                r.skipped.too_long,
+                r.skipped.length_difference,
+                r.skipped.divergent,
+                r.skipped.ambiguous_indel,
+                params.window(),
+                params.alpha()
+            )?;
         }
         Command::Dist {
             profiles,
