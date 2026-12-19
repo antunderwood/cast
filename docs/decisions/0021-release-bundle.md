@@ -45,3 +45,7 @@ No archive format (a directory only), no signature verification, no download or 
 ## Tests
 
 `tests/cover_bundle.rs`: a bundle made from real cast profiles verifies; each of six kinds of damage is seen (a changed profile byte, a missing profile, an unlisted profile, an edited table, an edited manifest hash, a replaced assembly under the same accession); a signature file is reported and not verified; a profile the table does not name is refused; two bundles with a replaced assembly differ first at the snapshot that holds it.
+
+## Review fixes (2026-12-19)
+
+`verify` now refuses accessions outside `[A-Za-z0-9._-]+`, requires each manifest path to be exactly `profiles/<accession>.castp`, rejects symbolic links, duplicate manifest keys and rows, files in the root that are not part of a bundle, and a `log.tsv` that cannot be read (only absence counts as missing). The report separates `integrity_ok` (the parts agree) from `authenticated`, which is always false: no signature scheme is fixed, so a present `manifest.sig`, valid or not, is reported as present and never verified. The CLI prints `bundle_result integrity_ok` and `authenticated no`.
