@@ -175,6 +175,206 @@ enum Command {
     /// Hierarchical labels (SPEC 7): founder tables and records.
     #[command(subcommand)]
     Name(NameCommand),
+    /// Cover addresses (record 0020, draft): stable labels compared by containment.
+    #[command(subcommand)]
+    Cover(CoverCommand),
+}
+
+#[derive(Subcommand)]
+enum CoverCommand {
+    /// Build a founder table from a distance matrix and a genome list.
+    ///
+    /// Genomes are put in table order (snapshot, public date, accession). A genome
+    /// whose n is under the fraction of the species median n, or that is flagged
+    /// mixed, is refused: it founds nothing and has no address. The table file
+    /// names every rule that made it. The no-false-split guarantee of the rule
+    /// holds when d is a metric; on real filtered d it is measured, not proven.
+    Build {
+        /// Distance matrix (TSV: a line of accessions, then one line per accession).
+        #[arg(long)]
+        matrix: PathBuf,
+        /// Genome list (TSV: accession, snapshot, public_date, n, mixed).
+        #[arg(long)]
+        genomes: PathBuf,
+        /// Species code of the table.
+        #[arg(long)]
+        species: String,
+        /// Species median n. Default: the value of data/min_n.tsv for the species.
+        #[arg(long)]
+        median_n: Option<u64>,
+        /// Ladder of thresholds, coarse to fine, comma separated.
+        #[arg(long, default_value = "250,100,50,25,10,5,2")]
+        ladder: String,
+        /// Ball margin delta.
+        #[arg(long, default_value_t = cast::cover::DELTA)]
+        delta: u32,
+        /// Output table file.
+        #[arg(short, long)]
+        output: PathBuf,
+    },
+    /// The address of a sample against a table: a query, from its distances to the founders.
+    ///
+    /// The distance file has one line per founder, `accession<TAB>d` (founders only
+    /// are read; every founder of the table must be present). Prints the written
+    /// form, the spoken form and the levels at which no founder covers the sample
+    /// (provisional there). With --n, also whether the sample could be registered.
+    Address {
+        /// Table file from `cast cover build`.
+        #[arg(long)]
+        table: PathBuf,
+        /// Distances of the sample to the founders.
+        #[arg(long)]
+        distances: PathBuf,
+        /// The sample's own n, to check that it could be registered.
+        #[arg(long)]
+        n: Option<u64>,
+        /// The sample carries the mixture flag.
+        #[arg(long)]
+        mixed: bool,
+        /// Species median n (default: data/min_n.tsv).
+        #[arg(long)]
+        median_n: Option<u64>,
+    },
+    /// Print the table id and the hash chain of a founder table.
+    ///
+    /// The chain is h_k = SHA-256(h_(k-1), spec version, snapshot, sorted accessions
+    /// of snapshot k). Two labs that hold the same table print the same id. The
+    /// id is stored in the table file and checked when the file is read.
+    Id {
+        /// Table file.
+        table: PathBuf,
+    },
+    /// Compare two tables by their hash chains and find the first differing snapshot.
+    ///
+    /// Equal ids mean equal tables. Otherwise a binary search over the prefix
+    /// hashes finds the first snapshot at which the two differ, and says how many
+    /// comparisons it took. A table that is a prefix of the other is behind, not
+    /// different. Addresses of genomes before the first differing snapshot are the
+    /// same in both tables. This detects a difference; it does not say who is right.
+    ///
+    /// A directory is a release bundle (record 0021, draft). A bundle is checked
+    /// for integrity: its table against its own id, its profiles against the hashes
+    /// of the manifest and the table, and the manifest against the table. A
+    /// signature file is reported as present and is not verified, because no
+    /// signature scheme is fixed. Given two paths, the tables (or the bundles'
+    /// tables) are also compared by their chains.
+    Verify {
+        /// A table file, or a bundle directory.
+        a: PathBuf,
+        /// A second table file or bundle, to compare with.
+        b: Option<PathBuf>,
+    },
+    /// Make a release bundle: the table file, the founders' profiles and a manifest.
+    ///
+    /// Each founder's profile is taken from DIR/<accession>.castp and its hash must
+    /// be the one the table names. The output directory must not exist.
+    Bundle {
+        /// Table file.
+        #[arg(long)]
+        table: PathBuf,
+        /// Directory of profile files named <accession>.castp.
+        #[arg(long)]
+        profiles: PathBuf,
+        /// Alias log of the cluster names (cast cover names), added to the bundle.
+        #[arg(long)]
+        log: Option<PathBuf>,
+        /// Output bundle directory.
+        #[arg(short, long)]
+        output: PathBuf,
+    },
+    /// Rebuild a table from one snapshot on, keeping every snapshot before it.
+    ///
+    /// The genome list is the whole universe, as for `cast cover build`; its
+    /// genomes before the snapshot must be those of the table. The result is
+    /// identical to a full rebuild and only the tail is computed.
+    Rebuild {
+        /// The table to keep the beginning of.
+        #[arg(long)]
+        table: PathBuf,
+        /// First snapshot to rebuild.
+        #[arg(long)]
+        from_snapshot: u32,
+        /// Distance matrix.
+        #[arg(long)]
+        matrix: PathBuf,
+        /// Genome list (the whole universe).
+        #[arg(long)]
+        genomes: PathBuf,
+        /// Species median n (default: data/min_n.tsv for the table's species).
+        #[arg(long)]
+        median_n: Option<u64>,
+        /// Output table file.
+        #[arg(short, long)]
+        output: PathBuf,
+    },
+    /// Name every genome of a table by single-linkage clusters and write the alias log.
+    ///
+    /// Recommended design (record 0022, draft): the table is built with the ladder
+    /// 250 only (region); at each named level t the clusters are the components of
+    /// d at most t over the registered genomes, named by the earliest member in
+    /// table order. A genome refused at registration is not a member and never
+    /// bridges. When two clusters join, the later name becomes an alias of the
+    /// earlier one and a row is appended to the log. A name never excludes a case.
+    Names {
+        /// Table file (`cast cover build`).
+        #[arg(long)]
+        table: PathBuf,
+        /// Distance matrix.
+        #[arg(long)]
+        matrix: PathBuf,
+        /// Named levels, coarse to fine, comma separated.
+        #[arg(long, default_value = "50,25,10,5")]
+        levels: String,
+        /// Output alias log.
+        #[arg(long)]
+        log: PathBuf,
+        /// Take edges from every earlier genome instead of only those whose t250
+        /// region is in the new genome's t250 ball (the default; SYNTHESIS section 11).
+        #[arg(long)]
+        all_pairs: bool,
+        /// Output names table (accession, region, one column per level).
+        #[arg(short, long)]
+        output: PathBuf,
+    },
+    /// Resolve old cluster names through an alias log, forward.
+    Resolve {
+        /// Alias log from `cast cover names`.
+        #[arg(long)]
+        log: PathBuf,
+        /// The level, in SNPs.
+        #[arg(long)]
+        level: u32,
+        /// Names to resolve.
+        #[arg(required = true, num_args = 1..)]
+        names: Vec<String>,
+    },
+    /// The chain head over a table and its alias log.
+    ///
+    /// Two labs with the same head have the same table and the same log. The log
+    /// must name the table's id; a log of another table is refused.
+    Head {
+        /// Table file.
+        #[arg(long)]
+        table: PathBuf,
+        /// Alias log.
+        #[arg(long)]
+        log: PathBuf,
+    },
+    /// Compare two addresses in written or spoken form, level by level.
+    ///
+    /// Prints one line per level: same-cell, contained or apart. Contained is a
+    /// possible link, apart is a prompt not to compare; neither says that two
+    /// isolates are or are not related. A spoken form has no ball, so it can only
+    /// give same-cell or apart.
+    Relate {
+        /// First address, for example 3.17.52-4~3:50,51.
+        a: String,
+        /// Second address.
+        b: String,
+        /// Number of levels in the table's ladder.
+        #[arg(long, default_value_t = 7)]
+        levels: usize,
+    },
 }
 
 #[derive(Subcommand)]
@@ -1064,6 +1264,7 @@ fn run() -> Result<()> {
             writeln!(out, "mixed_positions\t{}", c.mixed)?;
             writeln!(out, "flag\t{}", s.flag)?;
         }
+        Command::Cover(c) => run_cover(c, &mut out)?,
         Command::Name(NameCommand::Spoken { forms }) => {
             for f in &forms {
                 let s = cast::spoken::parse_spoken(f)?;
@@ -1222,4 +1423,436 @@ fn run() -> Result<()> {
     }
     out.flush()?;
     Ok(())
+}
+
+fn run_cover(c: CoverCommand, out: &mut impl Write) -> Result<()> {
+    use cast::cover;
+    match c {
+        CoverCommand::Build {
+            matrix,
+            genomes,
+            species,
+            median_n,
+            ladder,
+            delta,
+            output,
+        } => {
+            let median = match median_n.or_else(|| cast::minn::median_n(&species)) {
+                Some(m) => m,
+                None => anyhow::bail!(
+                    "species {species:?} has no minimum-n value in data/min_n.tsv; give --median-n"
+                ),
+            };
+            let levels: Vec<u32> = ladder
+                .split(',')
+                .map(|x| x.trim().parse::<u32>())
+                .collect::<Result<_, _>>()
+                .context("--ladder must be whole numbers separated by commas")?;
+            anyhow::ensure!(
+                !levels.is_empty() && levels.windows(2).all(|w| w[0] > w[1]),
+                "--ladder must be strictly decreasing"
+            );
+            let params = cover::Params {
+                levels,
+                delta,
+                ..cover::Params::default()
+            };
+            let (names, mat) = cover::read_matrix(
+                &std::fs::read_to_string(&matrix)
+                    .with_context(|| format!("reading {}", matrix.display()))?,
+            )?;
+            let gs = cover::read_genomes(
+                &std::fs::read_to_string(&genomes)
+                    .with_context(|| format!("reading {}", genomes.display()))?,
+            )?;
+            let at: std::collections::BTreeMap<&str, usize> = names
+                .iter()
+                .enumerate()
+                .map(|(i, a)| (a.as_str(), i))
+                .collect();
+            for g in &gs {
+                anyhow::ensure!(
+                    at.contains_key(g.key.accession.as_str()),
+                    "genome {} is not in the matrix",
+                    g.key.accession
+                );
+            }
+            let table =
+                cover::build_ordered(&species, gs, median, |a, b| mat[at[a]][at[b]], &params)?;
+            std::fs::write(&output, cover::table_text(&table, cast::SPEC_VERSION))
+                .with_context(|| format!("writing {}", output.display()))?;
+            writeln!(
+                out,
+                "table_id\t{}",
+                cover::table_id(&table, cast::SPEC_VERSION)
+            )?;
+            writeln!(out, "genomes\t{}", table.accessions.len())?;
+            writeln!(
+                out,
+                "refused\t{}",
+                table.meta.iter().filter(|m| m.refused.is_some()).count()
+            )?;
+            for (li, f) in table.founders.iter().enumerate() {
+                writeln!(out, "founders_t{}\t{}", params.levels[li], f.len())?;
+            }
+        }
+        CoverCommand::Address {
+            table,
+            distances,
+            n,
+            mixed,
+            median_n,
+        } => {
+            let (t, spec) = cover::read_table_text(
+                &std::fs::read_to_string(&table)
+                    .with_context(|| format!("reading {}", table.display()))?,
+            )?;
+            anyhow::ensure!(
+                spec == cast::SPEC_VERSION,
+                "the table is for spec version {spec}, this cast is {}: comparing across versions is refused",
+                cast::SPEC_VERSION
+            );
+            let mut d: std::collections::BTreeMap<String, u32> = Default::default();
+            for l in std::fs::read_to_string(&distances)
+                .with_context(|| format!("reading {}", distances.display()))?
+                .lines()
+                .filter(|l| !l.is_empty())
+            {
+                let (a, v) = l
+                    .split_once('\t')
+                    .with_context(|| format!("distance line {l:?}: expected accession<TAB>d"))?;
+                d.insert(
+                    a.to_string(),
+                    v.parse().with_context(|| format!("distance line {l:?}"))?,
+                );
+            }
+            let mut founders: Vec<usize> = t.founders.iter().flatten().copied().collect();
+            founders.sort_unstable();
+            founders.dedup();
+            for &f in &founders {
+                anyhow::ensure!(
+                    d.contains_key(&t.accessions[f]),
+                    "no distance given for founder {}",
+                    t.accessions[f]
+                );
+            }
+            let a = t.address_query(|x| d[&t.accessions[x]]);
+            writeln!(out, "address\t{}", cover::render(&t, &a))?;
+            writeln!(out, "spoken\t{}", cover::render_spoken(&t, &a))?;
+            let prov: Vec<String> = a
+                .primary
+                .iter()
+                .enumerate()
+                .filter(|(_, p)| p.is_none())
+                .map(|(li, _)| format!("t{}", t.params.levels[li]))
+                .collect();
+            writeln!(
+                out,
+                "provisional\t{}",
+                if prov.is_empty() {
+                    "-".into()
+                } else {
+                    prov.join(",")
+                }
+            )?;
+            if let Some(n) = n {
+                let median = median_n
+                    .or_else(|| cast::minn::median_n(&t.species))
+                    .with_context(|| {
+                        format!(
+                            "species {:?} has no minimum-n value; give --median-n",
+                            t.species
+                        )
+                    })?;
+                match t.params.registration(n, median, mixed) {
+                    Ok(()) => writeln!(out, "registration\tok")?,
+                    Err(r) => writeln!(out, "registration\trefused\t{r:?}")?,
+                }
+            }
+        }
+        CoverCommand::Names {
+            table,
+            matrix,
+            levels,
+            log,
+            all_pairs,
+            output,
+        } => {
+            use cast::cluster;
+            let (t, spec) = read_cover_table(&table)?;
+            let lv: Vec<u32> = levels
+                .split(',')
+                .map(|x| x.trim().parse::<u32>())
+                .collect::<Result<_, _>>()
+                .context("--levels must be whole numbers separated by commas")?;
+            anyhow::ensure!(
+                !lv.is_empty() && lv.windows(2).all(|w| w[0] > w[1]),
+                "--levels must be strictly decreasing"
+            );
+            let (names, mat) = cover::read_matrix(
+                &std::fs::read_to_string(&matrix)
+                    .with_context(|| format!("reading {}", matrix.display()))?,
+            )?;
+            let at: std::collections::BTreeMap<&str, usize> = names
+                .iter()
+                .enumerate()
+                .map(|(i, a)| (a.as_str(), i))
+                .collect();
+            for a in &t.accessions {
+                anyhow::ensure!(
+                    at.contains_key(a.as_str()),
+                    "genome {a} is not in the matrix"
+                );
+            }
+            let dist = |a: &str, b: &str| mat[at[a]][at[b]];
+            let (n, cost) = if all_pairs || t.params.levels.is_empty() {
+                (cluster::cluster_table(&t, &lv, dist), None)
+            } else {
+                let (n, c) = cluster::cluster_table_by_region(&t, &lv, dist);
+                (n, Some(c))
+            };
+            if let Some(c) = cost {
+                eprintln!(
+                    "edges: {} exact distances computed, {} of {} earlier pairs skipped (region not in the ball)",
+                    c.computed, c.skipped, c.all_pairs
+                );
+            }
+            let id = cover::table_id(&t, &spec);
+            std::fs::write(&log, cluster::log_text(&n.log, &spec, &id))
+                .with_context(|| format!("writing {}", log.display()))?;
+            let mut s = format!(
+                "#cast_cover_names\t1\nspec_version\t{spec}\ntable_id\t{id}\nhead\t{}\nlevels\t{}\n",
+                cluster::head(&id, &n.log),
+                levels
+            );
+            s.push_str("accession\tregion");
+            for l in &lv {
+                s.push_str(&format!("\tt{l}"));
+            }
+            s.push('\n');
+            for (g, a) in t.accessions.iter().enumerate() {
+                if t.meta[g].refused.is_some() {
+                    continue;
+                }
+                s.push_str(a);
+                s.push('\t');
+                match t.primary.first().and_then(|p| p[g]) {
+                    Some(x) => s.push_str(&t.accessions[x]),
+                    None => s.push('-'),
+                }
+                for li in 0..lv.len() {
+                    s.push('\t');
+                    s.push_str(n.name_of(li, a).unwrap_or("-"));
+                }
+                s.push('\n');
+            }
+            std::fs::write(&output, s).with_context(|| format!("writing {}", output.display()))?;
+            writeln!(out, "table_id\t{id}")?;
+            writeln!(out, "head\t{}", cluster::head(&id, &n.log))?;
+            writeln!(out, "alias_rows\t{}", n.log.len())?;
+            for (li, l) in lv.iter().enumerate() {
+                writeln!(out, "clusters_t{l}\t{}", n.cluster_count(li))?;
+            }
+        }
+        CoverCommand::Resolve { log, level, names } => {
+            let (rows, _, _) = cast::cluster::read_log_text(
+                &std::fs::read_to_string(&log)
+                    .with_context(|| format!("reading {}", log.display()))?,
+            )?;
+            for n in &names {
+                writeln!(out, "{n}\t{}", cast::cluster::resolve(&rows, level, n))?;
+            }
+        }
+        CoverCommand::Head { table, log } => {
+            let (t, spec) = read_cover_table(&table)?;
+            let (rows, lspec, tid) = cast::cluster::read_log_text(
+                &std::fs::read_to_string(&log)
+                    .with_context(|| format!("reading {}", log.display()))?,
+            )?;
+            let id = cover::table_id(&t, &spec);
+            anyhow::ensure!(
+                tid == id && lspec == spec,
+                "the log is for table {tid} ({lspec}), not for {id} ({spec})"
+            );
+            cast::cluster::check_log(&t, &rows)?;
+            writeln!(out, "table_id\t{id}")?;
+            writeln!(out, "alias_rows\t{}", rows.len())?;
+            writeln!(out, "head\t{}", cast::cluster::head(&id, &rows))?;
+        }
+        CoverCommand::Id { table } => {
+            let (t, spec) = read_cover_table(&table)?;
+            let ch = cover::chain(&t, &spec);
+            writeln!(out, "table_id\t{}", ch.last().map_or("", |x| x.1.as_str()))?;
+            writeln!(out, "spec_version\t{spec}")?;
+            for (snap, h) in &ch {
+                writeln!(out, "snapshot\t{snap}\t{h}")?;
+            }
+        }
+        CoverCommand::Verify { a, b } => {
+            let load = |p: &PathBuf, out: &mut dyn Write| -> Result<(cast::cover::Table, String)> {
+                if p.is_dir() {
+                    let r = cast::cover_bundle::verify_bundle(p)?;
+                    writeln!(out, "bundle\t{}", p.display())?;
+                    if let (Some(h), Some(n)) = (&r.head, r.log_rows) {
+                        writeln!(out, "log_rows\t{n}")?;
+                        writeln!(out, "head\t{h}")?;
+                    }
+                    writeln!(out, "founders\t{}", r.founders)?;
+                    writeln!(out, "profiles_checked\t{}", r.profiles_checked)?;
+                    writeln!(
+                        out,
+                        "signature\t{}",
+                        match r.signature {
+                            cast::cover_bundle::Signature::Absent => "absent",
+                            cast::cover_bundle::Signature::PresentNotVerified =>
+                                "present, not verified (no scheme is fixed)",
+                        }
+                    )?;
+                    for pr in &r.problems {
+                        writeln!(out, "problem\t{pr}")?;
+                    }
+                    anyhow::ensure!(
+                        r.ok(),
+                        "the bundle {} failed {} check(s)",
+                        p.display(),
+                        r.problems.len()
+                    );
+                    writeln!(out, "bundle_result\tok")?;
+                    read_cover_table(&p.join("table.tsv"))
+                } else {
+                    read_cover_table(p)
+                }
+            };
+            let (ta, sa) = load(&a, out)?;
+            let Some(b) = b else {
+                anyhow::ensure!(
+                    a.is_dir(),
+                    "give two tables to compare, or one bundle directory"
+                );
+                return Ok(());
+            };
+            let (tb, sb) = load(&b, out)?;
+            anyhow::ensure!(
+                ta.chain_version == tb.chain_version,
+                "the tables have chain versions {} and {}: their ids cannot be compared, rebuild \
+                 the older one",
+                ta.chain_version,
+                tb.chain_version
+            );
+            let (ca, cb) = (cast::cover::chain(&ta, &sa), cast::cover::chain(&tb, &sb));
+            let r = cast::cover::compare_chains(&ca, &cb);
+            let word = match r.relation {
+                cast::cover::ChainRelation::Identical => "identical",
+                cast::cover::ChainRelation::ABehind => "a-behind",
+                cast::cover::ChainRelation::BBehind => "b-behind",
+                cast::cover::ChainRelation::Differ => "differ",
+            };
+            writeln!(out, "result\t{word}")?;
+            if let Some((i, sna, snb)) = r.first_diff {
+                writeln!(out, "first_differing_snapshot_index\t{i}")?;
+                writeln!(out, "snapshot_a\t{sna}")?;
+                writeln!(out, "snapshot_b\t{snb}")?;
+            }
+            writeln!(out, "comparisons\t{}", r.comparisons)?;
+        }
+        CoverCommand::Bundle {
+            table,
+            profiles,
+            log,
+            output,
+        } => {
+            let text = std::fs::read_to_string(&table)
+                .with_context(|| format!("reading {}", table.display()))?;
+            let ltext = match &log {
+                Some(l) => Some(
+                    std::fs::read_to_string(l)
+                        .with_context(|| format!("reading {}", l.display()))?,
+                ),
+                None => None,
+            };
+            let n = cast::cover_bundle::make_bundle_with_log(
+                &text,
+                ltext.as_deref(),
+                &profiles,
+                &output,
+            )?;
+            let r = cast::cover_bundle::verify_bundle(&output)?;
+            anyhow::ensure!(
+                r.ok(),
+                "the bundle just written fails its own check: {:?}",
+                r.problems
+            );
+            writeln!(out, "table_id\t{}", r.table_id)?;
+            writeln!(out, "founder_profiles\t{n}")?;
+            if let (Some(h), Some(r)) = (&r.head, r.log_rows) {
+                writeln!(out, "log_rows\t{r}")?;
+                writeln!(out, "head\t{h}")?;
+            }
+        }
+        CoverCommand::Rebuild {
+            table,
+            from_snapshot,
+            matrix,
+            genomes,
+            median_n,
+            output,
+        } => {
+            let (old, spec) = read_cover_table(&table)?;
+            let median = median_n
+                .or_else(|| cast::minn::median_n(&old.species))
+                .with_context(|| {
+                    format!(
+                        "species {:?} has no minimum-n value; give --median-n",
+                        old.species
+                    )
+                })?;
+            let (names, mat) = cover::read_matrix(
+                &std::fs::read_to_string(&matrix)
+                    .with_context(|| format!("reading {}", matrix.display()))?,
+            )?;
+            let gs = cover::read_genomes(
+                &std::fs::read_to_string(&genomes)
+                    .with_context(|| format!("reading {}", genomes.display()))?,
+            )?;
+            let at: std::collections::BTreeMap<&str, usize> = names
+                .iter()
+                .enumerate()
+                .map(|(i, a)| (a.as_str(), i))
+                .collect();
+            for g in &gs {
+                anyhow::ensure!(
+                    at.contains_key(g.key.accession.as_str()),
+                    "genome {} is not in the matrix",
+                    g.key.accession
+                );
+            }
+            let (new, kept) =
+                cover::rebuild_tail(&old, from_snapshot, gs, median, |a, b| mat[at[a]][at[b]])?;
+            std::fs::write(&output, cover::table_text(&new, &spec))
+                .with_context(|| format!("writing {}", output.display()))?;
+            writeln!(out, "table_id\t{}", cover::table_id(&new, &spec))?;
+            writeln!(out, "kept\t{kept}")?;
+            writeln!(out, "rebuilt\t{}", new.accessions.len() - kept)?;
+        }
+        CoverCommand::Relate { a, b, levels } => {
+            let (pa, pb) = (cover::parse(&a, levels)?, cover::parse(&b, levels)?);
+            let rels = cover::relate_text(&pa, &pb);
+            for (li, r) in rels.iter().enumerate() {
+                let w = match r {
+                    cover::Rel::SameCell => "same-cell",
+                    cover::Rel::Contained => "contained",
+                    cover::Rel::Apart => "apart",
+                };
+                writeln!(out, "level{}\t{w}", li + 1)?;
+            }
+            writeln!(out, "shared_prefix\t{}", cover::shared_prefix_len(&pa, &pb))?;
+        }
+    }
+    Ok(())
+}
+
+fn read_cover_table(path: &std::path::Path) -> Result<(cast::cover::Table, String)> {
+    Ok(cast::cover::read_table_text(
+        &std::fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))?,
+    )?)
 }
