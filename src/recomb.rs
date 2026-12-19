@@ -363,7 +363,7 @@ fn sorted_order(keys: &[u64]) -> Vec<usize> {
 /// shared site `s`. Sets `marked[s]` for every site of a window that holds at
 /// least `thr` differences. Windows of up to `w` sites start or end at each
 /// difference and stop at the contig end.
-fn mark_ordered(
+pub(crate) fn mark_ordered(
     order: &[usize],
     contig: impl Fn(usize) -> u64,
     differs: &[bool],
@@ -412,6 +412,20 @@ fn mark_ordered(
             marked[order[s]] = true;
         }
     }
+}
+
+/// [`mark_ordered`] over a list of items that need not be shared sites: R2 puts the
+/// substituted bases of brackets in it too (record 0009). `order` lists the items in
+/// one genome's position order.
+pub(crate) fn mark_items(
+    order: &[usize],
+    contig: impl Fn(usize) -> u64,
+    differs: &[bool],
+    thr: u64,
+    w: u64,
+    marked: &mut [bool],
+) {
+    mark_ordered(order, contig, differs, thr, w, marked);
 }
 
 /// Unfiltered and filtered `d` and `n` for two profiles (SPEC 4, variant F1).

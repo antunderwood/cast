@@ -9,6 +9,7 @@
 //! The 2-bit split k-mer idea follows SKA (Harris 2018) and ska.rust; this crate
 //! does not yet depend on ska.rust (milestone 1, ticket 7 compares with it).
 
+pub mod bracket;
 pub mod distance;
 pub mod io;
 pub mod mask;
