@@ -732,5 +732,10 @@ at least:
   copy instead gives profiles that agree at every shared site
   (`tests/mask_order.rs`);
 
+- cover addresses (record 0020, draft): no false split, bounded width, stable registered
+  addresses, convergence, merge-only aliases and the Python golden cross-check
+  (`tests/cover_props.rs`); table order, refusal, provisional queries and append merges
+  (`tests/cover_rules.rs`);
+
 This suite is the real deliverable of the spec. Without it, two implementations will
 diverge silently and the whole premise fails.
