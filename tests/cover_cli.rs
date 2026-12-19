@@ -79,7 +79,7 @@ fn build_is_deterministic_and_refuses_low_n_and_mixed() {
     assert!(o1.contains("genomes\t39"), "{o1}");
     assert!(o1.contains("refused\t2"), "{o1}");
     let text = fs::read_to_string(&t1).unwrap();
-    assert!(text.starts_with("#cast_cover_table\t2\n"));
+    assert!(text.starts_with("#cast_cover_table\t3\n"));
     assert!(text.contains("low-n:1000000:4000000"));
     assert!(text.contains("\tmixed\t"));
     // the species default comes from data/min_n.tsv: KPN has one, ECO has none

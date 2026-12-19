@@ -60,6 +60,13 @@ fn build(names: &[String], m: &[Vec<u32>], gs: Vec<GenomeIn>) -> Table {
     .unwrap()
 }
 
+/// A table of chain version 2 (accessions and profile hashes), as the second version wrote it.
+fn build_v2(names: &[String], m: &[Vec<u32>], gs: Vec<GenomeIn>) -> Table {
+    let mut t = build(names, m, gs);
+    t.chain_version = 2;
+    t
+}
+
 /// A table of chain version 1 (accessions only), as the first version of the file wrote it.
 fn build_v1(names: &[String], m: &[Vec<u32>], gs: Vec<GenomeIn>) -> Table {
     let mut t = build(names, m, gs);
@@ -105,9 +112,14 @@ fn input_order_never_matters_only_the_key() {
     }
 }
 
-fn golden(v1: bool) -> String {
+fn golden(version: u32) -> String {
+    let v1 = version == 1;
     let (names, m) = matrix();
-    let bld = if v1 { build_v1 } else { build };
+    let bld = match version {
+        1 => build_v1,
+        2 => build_v2,
+        _ => build,
+    };
     let ok = bld(&names, &m, genomes(&names, snap5));
     // The fault case: a node that took the genomes of snapshots 3 to 5 in another order
     // (the last 23 genomes shuffled among those positions, so the snapshot membership
@@ -144,7 +156,7 @@ fn golden(v1: bool) -> String {
         // first differing snapshot 2 (index 1).
         let mut gs = genomes(&names, snap5);
         gs[12].profile_hash = hash_of(12, 7);
-        let rep = build(&names, &m, gs);
+        let rep = bld(&names, &m, gs);
         for (snap, h) in chain(&rep, SPEC) {
             s.push_str(&format!("replaced\t{snap}\t{h}\n"));
         }
@@ -170,7 +182,7 @@ fn golden_file(name: &str) -> String {
 #[test]
 fn chain_v1_matches_its_golden_file_and_the_fault_case_is_found() {
     assert_eq!(
-        golden(true),
+        golden(1),
         golden_file("cover_chain_golden.txt"),
         "the v1 chain bytes changed: the encoding of the chain is part of the spec version"
     );
@@ -179,9 +191,18 @@ fn chain_v1_matches_its_golden_file_and_the_fault_case_is_found() {
 #[test]
 fn chain_v2_matches_its_golden_file_with_shuffle_and_replaced_assembly() {
     assert_eq!(
-        golden(false),
+        golden(2),
         golden_file("cover_chain_v2_golden.txt"),
         "the v2 chain bytes changed: the encoding of the chain is part of the spec version"
+    );
+}
+
+#[test]
+fn chain_v3_matches_its_golden_file_with_shuffle_and_replaced_assembly() {
+    assert_eq!(
+        golden(3),
+        golden_file("cover_chain_v3_golden.txt"),
+        "the v3 chain bytes changed: the encoding of the chain is part of the spec version"
     );
 }
 
@@ -271,15 +292,20 @@ fn a_chain_covers_the_spec_version_and_every_accession() {
     let mut t2 = t.clone();
     t2.accessions[20].push('x');
     assert_ne!(id, table_id(&t2, SPEC), "an accession is in the chain");
-    // the same snapshots in a different order of accessions inside a snapshot: same id
+    // version 3 hashes the table order: a swap inside a snapshot is another table
     let mut t3 = t.clone();
     t3.accessions.swap(1, 2);
     t3.meta.swap(1, 2);
-    assert_eq!(
+    assert_ne!(
         id,
         table_id(&t3, SPEC),
-        "order inside a snapshot is by accession"
+        "v3: order inside a snapshot is in the id"
     );
+    // versions 1 and 2 sorted the accessions of a snapshot: same id (their known gap)
+    let (mut a2, mut b2) = (t.clone(), t3.clone());
+    a2.chain_version = 2;
+    b2.chain_version = 2;
+    assert_eq!(table_id(&a2, SPEC), table_id(&b2, SPEC));
 }
 
 #[test]
@@ -384,9 +410,20 @@ fn a_version_1_table_file_is_still_read_and_written_unchanged() {
     assert_eq!(back.chain_version, 1);
     assert_eq!(back, t);
     assert_eq!(table_text(&back, &spec), text);
-    // and a version 2 file says so
-    let v2 = table_text(&build(&names, &m, genomes(&names, snap5)), SPEC);
+    // a version 2 file is still read and written unchanged
+    let t_v2 = build_v2(&names, &m, genomes(&names, snap5));
+    let v2 = table_text(&t_v2, SPEC);
     assert!(v2.starts_with("#cast_cover_table\t2\n"));
+    let (back2, spec2) = read_table_text(&v2).unwrap();
+    assert_eq!(back2.chain_version, 2);
+    assert_eq!(back2, t_v2);
+    assert_eq!(table_text(&back2, &spec2), v2);
+    // and a version 3 file says so
+    let v3 = table_text(&build(&names, &m, genomes(&names, snap5)), SPEC);
+    assert!(v3.starts_with("#cast_cover_table\t3\n"));
+    let (back3, _) = read_table_text(&v3).unwrap();
+    assert_eq!(back3.chain_version, 3);
+    let v2 = v3;
     assert!(v2.contains("accession\tsnapshot\tpublic_date\tprofile_hash\tstatus"));
     // a hash that is not 64 hex digits is refused
     let bad = v2.replacen(&hash_of(3, 0), "XYZ", 1);
@@ -438,4 +475,87 @@ fn the_rules_of_the_table_are_in_the_id() {
     }
     // the same rules give the same id
     assert_eq!(id, table_id(&mk(&Params::default()), SPEC));
+}
+
+/// Review finding: the version 2 id did not cover the public date order inside a snapshot,
+/// the refusal status or the species, so two tables with different regions and names could
+/// share one id. Version 3 covers all three; the old versions keep their ids.
+#[test]
+fn version_3_ids_differ_when_only_date_order_refusal_or_species_differ() {
+    let (names, m) = matrix();
+    let base = genomes(&names, snap5);
+    let ok = build(&names, &m, base.clone());
+    let ok2 = build_v2(&names, &m, base.clone());
+
+    // 1. the same accessions and hashes, two genomes of one snapshot with their dates swapped
+    let mut gs = base.clone();
+    let (d2, d3) = (gs[2].key.public_date.clone(), gs[3].key.public_date.clone());
+    gs[2].key.public_date = d3;
+    gs[3].key.public_date = d2;
+    let swapped = build(&names, &m, gs.clone());
+    assert_ne!(ok.accessions, swapped.accessions, "the table order moved");
+    assert_ne!(
+        table_id(&ok, SPEC),
+        table_id(&swapped, SPEC),
+        "v3 sees the date order"
+    );
+    assert_eq!(
+        table_id(&ok2, SPEC),
+        table_id(&build_v2(&names, &m, gs), SPEC),
+        "v2 did not: the gap the review found"
+    );
+
+    // 1b. one public date edited without changing the order
+    let mut gs = base.clone();
+    gs[5].key.public_date = "2025-01-06x".into();
+    assert_ne!(
+        table_id(&ok, SPEC),
+        table_id(&build(&names, &m, gs), SPEC),
+        "the date text is in the id"
+    );
+
+    // 2. one genome refused for low n against registered
+    let mut gs = base.clone();
+    gs[5].n = 10;
+    let refused = build(&names, &m, gs.clone());
+    assert!(refused.meta[5].refused.is_some());
+    assert_ne!(
+        table_id(&ok, SPEC),
+        table_id(&refused, SPEC),
+        "v3 sees the refusal"
+    );
+    assert_eq!(
+        table_id(&ok2, SPEC),
+        table_id(&build_v2(&names, &m, gs), SPEC),
+        "v2 did not"
+    );
+    // the mixture flag is a refusal too, and its reason is told apart from low n
+    let mut gs = base.clone();
+    gs[5].mixed = true;
+    let mixed = build(&names, &m, gs);
+    assert_ne!(table_id(&ok, SPEC), table_id(&mixed, SPEC));
+    assert_ne!(table_id(&refused, SPEC), table_id(&mixed, SPEC));
+
+    // 3. the species
+    let mut other = ok.clone();
+    other.species = "ECO".into();
+    assert_ne!(
+        table_id(&ok, SPEC),
+        table_id(&other, SPEC),
+        "v3 sees the species"
+    );
+    let (mut a, mut b) = (ok2.clone(), ok2.clone());
+    a.species = "KPN".into();
+    b.species = "ECO".into();
+    assert_eq!(table_id(&a, SPEC), table_id(&b, SPEC), "v2 did not");
+
+    // and the tail rebuild refuses a prefix whose refusal changed with the median n
+    let at: std::collections::BTreeMap<&str, usize> = names
+        .iter()
+        .enumerate()
+        .map(|(i, a)| (a.as_str(), i))
+        .collect();
+    let dist = |x: &str, y: &str| m[at[x]][at[y]];
+    assert!(rebuild_tail(&ok, 3, base.clone(), MEDIAN * 100, dist).is_err());
+    assert!(rebuild_tail(&ok, 3, base, MEDIAN, dist).is_ok());
 }
