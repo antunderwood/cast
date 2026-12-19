@@ -447,3 +447,177 @@ fn region_candidates_give_the_all_pairs_names_on_real_data_and_skip_pairs() {
         assert_eq!((cost.skipped, cost.all_pairs), want, "{file}");
     }
 }
+
+fn al(level: u32, old: &str, new: &str, bridge: &str) -> Alias {
+    Alias {
+        level,
+        old: old.into(),
+        new: new.into(),
+        date: "2025-01-01".into(),
+        bridge: bridge.into(),
+    }
+}
+
+/// Review findings on the log: fields hashed without separators, no cycle guard, no check of
+/// the bridge, the level or a second alias of one name, a deposit that is not the latest.
+#[test]
+fn the_log_hashes_fields_not_a_tab_joined_row_and_refuses_bad_rows() {
+    // a tab inside a field: version 1 hashed two different rows alike, version 2 does not
+    let a = [al(5, "x\ty", "z", "b")];
+    let b = [al(5, "x", "y\tz", "b")];
+    assert_eq!(
+        log_chain_v(&a, 1),
+        log_chain_v(&b, 1),
+        "the old gap, kept for old files"
+    );
+    assert_ne!(log_chain_v(&a, 2), log_chain_v(&b, 2));
+    assert_ne!(head("id", &a), head("id", &b));
+    // names with a tab or a line break are refused when they are made
+    let names: Vec<String> = ["GCA_1", "GCA_2"].iter().map(|s| s.to_string()).collect();
+    let m = vec![vec![0, 1], vec![1, 0]];
+    let t = table(&names, &m, genomes(&names, 1));
+    let mut n = Names::new(&[5], &t);
+    assert!(n.add("~a\tb", "x", |_| 9).is_err());
+    assert!(n.add("~a\nb", "x", |_| 9).is_err());
+    assert!(n.add("~ab", "2025\t01", |_| 9).is_err());
+    assert!(check_rows(&[al(5, "GCA_2", "GCA_1", "a b")]).is_err());
+
+    // a log file of version 1 is still read, and its own head is checked as version 1
+    let good = vec![al(5, "GCA_2", "GCA_1", "GCA_2")];
+    let id = table_id(&t, SPEC);
+    let v2 = log_text(&good, SPEC, &id);
+    assert!(v2.starts_with("#cast_cover_log\t2\n"));
+    let v1 = v2
+        .replacen("#cast_cover_log\t2", "#cast_cover_log\t1", 1)
+        .replace(&head(&id, &good), &head_v(&id, &good, 1));
+    assert_eq!(read_log_text(&v1).unwrap().0, good);
+    assert!(
+        read_log_text(&v2.replacen("log\t2", "log\t1", 1)).is_err(),
+        "head is of the other version"
+    );
+    assert!(
+        read_log_text(&v2.replace("rows\t1", "rows\t1\nrows\t1")).is_err(),
+        "a key given twice"
+    );
+
+    // rows that read_log_text refuses even with a correct head
+    let bad: Vec<(&str, Vec<Alias>)> = vec![
+        (
+            "a level that is not named",
+            vec![al(7, "GCA_2", "GCA_1", "GCA_2")],
+        ),
+        (
+            "a name aliased to itself",
+            vec![al(5, "GCA_2", "GCA_2", "GCA_2")],
+        ),
+        (
+            "one old name aliased twice at a level",
+            vec![
+                al(5, "GCA_2", "GCA_1", "GCA_2"),
+                al(5, "GCA_2", "~LAB-1", "GCA_2"),
+            ],
+        ),
+        (
+            "a cycle",
+            vec![
+                al(5, "A", "B", "A"),
+                al(5, "B", "C", "A"),
+                al(5, "C", "A", "A"),
+            ],
+        ),
+    ];
+    for (why, rows) in bad {
+        let text = log_text(&rows, SPEC, &id);
+        assert!(read_log_text(&text).is_err(), "{why} was read");
+    }
+    // the same old name at two different levels is fine
+    check_rows(&[
+        al(5, "GCA_2", "GCA_1", "GCA_2"),
+        al(10, "GCA_2", "GCA_1", "GCA_2"),
+    ])
+    .unwrap();
+
+    // resolve stops at a cycle instead of looping, and try_resolve says so
+    let cyc = vec![al(5, "A", "B", "A"), al(5, "B", "A", "A")];
+    assert_eq!(resolve(&cyc, 5, "A"), "A");
+    assert!(try_resolve(&cyc, 5, "A").is_err());
+    assert_eq!(try_resolve(&good, 5, "GCA_2"), Ok("GCA_1".to_string()));
+
+    // check_log: a bridge that is neither a genome of the table nor a provisional key, or
+    // that the table refused, and a level outside the named ones
+    assert!(check_log(&t, &[al(5, "GCA_2", "GCA_1", "GCA_nope")]).is_err());
+    check_log(&t, &[al(5, "GCA_2", "GCA_1", "~LAB-3")]).unwrap();
+    check_log(&t, &good).unwrap();
+    assert!(check_log(&t, &[al(3, "GCA_2", "GCA_1", "GCA_2")]).is_err());
+    let mut gs = genomes(&names, 1);
+    gs[1].n = 10;
+    let at: BTreeMap<&str, usize> = names
+        .iter()
+        .enumerate()
+        .map(|(i, a)| (a.as_str(), i))
+        .collect();
+    let tr = build_ordered(
+        "TST",
+        gs,
+        MEDIAN,
+        |a, b| m[at[a]][at[b]],
+        &Params {
+            levels: vec![250],
+            ..Params::default()
+        },
+    )
+    .unwrap();
+    assert!(tr.meta[1].refused.is_some());
+    assert!(
+        check_log(&tr, &[al(5, "~LAB-1", "GCA_1", "GCA_2")]).is_err(),
+        "refused bridge"
+    );
+}
+
+#[test]
+fn a_deposit_must_be_later_than_every_registered_member() {
+    let names: Vec<String> = ["GCA_1", "GCA_2", "GCA_3"]
+        .iter()
+        .map(|s| s.to_string())
+        .collect();
+    let m = vec![vec![0, 90, 90], vec![90, 0, 90], vec![90, 90, 0]];
+    let t = table(&names, &m, genomes(&names, 1));
+    let mut n = Names::new(&[5], &t);
+    n.add("GCA_3", "x", |_| 90).unwrap(); // a registered member at the end of the table order
+    n.add("~LAB-1", "x", |_| 90).unwrap();
+    // GCA_2 is earlier than the member GCA_3: its name could outrank a name already in use
+    assert!(matches!(
+        n.deposit("~LAB-1", "GCA_2", "x"),
+        Err(ClusterError::NotLater { .. })
+    ));
+    assert_eq!(n.name_of(0, "~LAB-1"), Some("~LAB-1"), "nothing changed");
+    // a deposit at the end is fine
+    let mut n = Names::new(&[5], &t);
+    n.add("GCA_1", "x", |_| 90).unwrap();
+    n.add("~LAB-1", "x", |_| 90).unwrap();
+    n.deposit("~LAB-1", "GCA_3", "x").unwrap();
+}
+
+#[test]
+fn region_candidates_compute_each_exact_distance_once() {
+    let (names, m) = matrix("cover_cj300_matrix.tsv");
+    let t = table(&names, &m, genomes(&names, 50));
+    let at: BTreeMap<&str, usize> = names
+        .iter()
+        .enumerate()
+        .map(|(i, a)| (a.as_str(), i))
+        .collect();
+    let calls = std::cell::Cell::new(0u64);
+    let seen = std::cell::RefCell::new(std::collections::BTreeSet::new());
+    let (_, cost) = cluster_table_by_region(&t, &LEVELS, |a, b| {
+        calls.set(calls.get() + 1);
+        seen.borrow_mut().insert((a.to_string(), b.to_string()));
+        m[at[a]][at[b]]
+    });
+    assert_eq!(
+        calls.get(),
+        seen.borrow().len() as u64,
+        "a distance was asked twice"
+    );
+    assert_eq!(calls.get(), cost.computed, "the cost counts the calls");
+}
