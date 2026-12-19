@@ -1712,12 +1712,16 @@ fn run_cover(c: CoverCommand, out: &mut impl Write) -> Result<()> {
                         writeln!(out, "problem\t{pr}")?;
                     }
                     anyhow::ensure!(
-                        r.ok(),
+                        r.integrity_ok(),
                         "the bundle {} failed {} check(s)",
                         p.display(),
                         r.problems.len()
                     );
-                    writeln!(out, "bundle_result\tok")?;
+                    writeln!(out, "bundle_result\tintegrity_ok")?;
+                    writeln!(
+                        out,
+                        "authenticated\tno (the parts agree; who made the bundle is not checked)"
+                    )?;
                     read_cover_table(&p.join("table.tsv"))
                 } else {
                     read_cover_table(p)
@@ -1778,7 +1782,7 @@ fn run_cover(c: CoverCommand, out: &mut impl Write) -> Result<()> {
             )?;
             let r = cast::cover_bundle::verify_bundle(&output)?;
             anyhow::ensure!(
-                r.ok(),
+                r.integrity_ok(),
                 "the bundle just written fails its own check: {:?}",
                 r.problems
             );

@@ -109,14 +109,14 @@ fn bundle(test: &str, replace_3: bool) -> (PathBuf, PathBuf, Table) {
 fn a_bundle_made_from_real_profiles_verifies() {
     let (_, out, t) = bundle("ok", false);
     let r = verify_bundle(&out).unwrap();
-    assert!(r.ok(), "{:?}", r.problems);
+    assert!(r.integrity_ok(), "{:?}", r.problems);
     assert_eq!(r.table_id, table_id(&t, SPEC));
     assert_eq!(r.founders, founder_accessions(&t).len());
     assert_eq!(r.profiles_checked, r.founders);
     assert_eq!(r.signature, Signature::Absent);
     // the CLI says the same and passes
     let o = cast(&["cover", "verify", s(&out)]).unwrap();
-    assert!(o.contains("bundle_result\tok"), "{o}");
+    assert!(o.contains("bundle_result\tintegrity_ok"), "{o}");
     assert!(o.contains("signature\tabsent"), "{o}");
 }
 
@@ -132,12 +132,12 @@ fn every_kind_of_damage_is_seen() {
     b[k] ^= 1;
     fs::write(&f, b).unwrap();
     let r = verify_bundle(&out).unwrap();
-    assert!(!r.ok());
+    assert!(!r.integrity_ok());
     seen += 1;
     // 2. a profile missing
     let (_, out, t) = bundle("missing", false);
     fs::remove_file(out.join("profiles").join(format!("{}.castp", first(&t)))).unwrap();
-    assert!(!verify_bundle(&out).unwrap().ok());
+    assert!(!verify_bundle(&out).unwrap().integrity_ok());
     seen += 1;
     // 3. an unlisted profile
     let (_, out, t) = bundle("extra", false);
@@ -208,7 +208,7 @@ fn a_signature_file_is_reported_and_never_verified() {
     let (_, out, _) = bundle("sig", false);
     fs::write(out.join("manifest.sig"), "some-scheme\nnot checked\n").unwrap();
     let r = verify_bundle(&out).unwrap();
-    assert!(r.ok(), "{:?}", r.problems);
+    assert!(r.integrity_ok(), "{:?}", r.problems);
     assert_eq!(r.signature, Signature::PresentNotVerified);
     let o = cast(&["cover", "verify", s(&out)]).unwrap();
     assert!(o.contains("present, not verified"), "{o}");
@@ -329,7 +329,7 @@ fn the_alias_log_is_in_the_bundle_and_every_damage_to_it_is_seen() {
     // a good bundle carries the head over table and log, and the CLI says so
     let out = make("good", Some(&ltext)).unwrap();
     let r = verify_bundle(&out).unwrap();
-    assert!(r.ok(), "{:?}", r.problems);
+    assert!(r.integrity_ok(), "{:?}", r.problems);
     assert_eq!(r.log_rows, Some(2));
     assert_eq!(
         r.head.as_deref(),
@@ -337,12 +337,12 @@ fn the_alias_log_is_in_the_bundle_and_every_damage_to_it_is_seen() {
     );
     let o = cast(&["cover", "verify", s(&out)]).unwrap();
     assert!(
-        o.contains("log_rows\t2") && o.contains("bundle_result\tok"),
+        o.contains("log_rows\t2") && o.contains("bundle_result\tintegrity_ok"),
         "{o}"
     );
     // no log: still fine, no head
     let r0 = verify_bundle(&make("nolog", None).unwrap()).unwrap();
-    assert!(r0.ok() && r0.head.is_none() && r0.log_rows.is_none());
+    assert!(r0.integrity_ok() && r0.head.is_none() && r0.log_rows.is_none());
     // a log of another table, or one whose names are in the wrong order, is not bundled
     let other = cast::cluster::log_text(&log, SPEC, &"0".repeat(64));
     assert!(make("other", Some(&other)).is_err());
@@ -353,7 +353,7 @@ fn the_alias_log_is_in_the_bundle_and_every_damage_to_it_is_seen() {
         let out = make(name, Some(&ltext)).unwrap();
         edit(&out);
         let r = verify_bundle(&out).unwrap();
-        assert!(!r.ok(), "{name} was not seen");
+        assert!(!r.integrity_ok(), "{name} was not seen");
         assert!(cast(&["cover", "verify", s(&out)]).is_err(), "{name}");
     };
     bad("edit_row", &|o| {
@@ -378,5 +378,126 @@ fn the_alias_log_is_in_the_bundle_and_every_damage_to_it_is_seen() {
     // a log slipped into a bundle that never named one
     let out = make("slipped", None).unwrap();
     fs::write(out.join("log.tsv"), &ltext).unwrap();
-    assert!(!verify_bundle(&out).unwrap().ok());
+    assert!(!verify_bundle(&out).unwrap().integrity_ok());
+}
+
+/// Review findings on the bundle check: accessions that name paths, a loose path test,
+/// symbolic links, duplicates, read errors read as "missing", unlisted files and a signature
+/// that reads as verified.
+#[test]
+fn bundle_check_refuses_paths_links_duplicates_unlisted_files_and_never_reads_as_authentic() {
+    // an accession that is a path is refused when the bundle is made
+    let d = work("review_make");
+    let pdir = d.join("profiles_in");
+    let (accs, hashes) = make_profiles(&pdir, false);
+    for evil in ["../evil", "a/b", "a\\b", "..", ".hidden", "x y", ""] {
+        let mut a = accs.clone();
+        a[0] = evil.to_string();
+        let t = table(&a, &hashes);
+        let r = make_bundle(&table_text(&t, SPEC), &pdir, &d.join("never"));
+        assert!(r.is_err(), "accession {evil:?} was accepted");
+        assert!(!d.join("never").exists());
+    }
+    assert!(valid_accession("GCA_000000100.1") && valid_accession("NC_000913.3"));
+    assert!(!valid_accession("a..b"));
+
+    let first = |t: &Table| founder_accessions(t)[0].to_string();
+    // the manifest path must be exactly profiles/<acc>.castp
+    for (name, f) in [
+        (
+            "dot",
+            (|a: &str| format!("./profiles/{a}.castp")) as fn(&str) -> String,
+        ),
+        ("up", |a: &str| format!("profiles/../profiles/{a}.castp")),
+        ("abs", |a: &str| format!("/tmp/{a}.castp")),
+        ("back", |a: &str| format!("profiles\\{a}.castp")),
+        ("root", |_a: &str| "table.tsv".to_string()),
+    ] {
+        let (_, out, t) = bundle(&format!("path_{name}"), false);
+        let a = first(&t);
+        let m = fs::read_to_string(out.join("manifest.tsv")).unwrap();
+        let from = format!("profiles/{a}.castp");
+        fs::write(out.join("manifest.tsv"), m.replacen(&from, &f(&a), 1)).unwrap();
+        let r = verify_bundle(&out).unwrap();
+        assert!(!r.integrity_ok(), "path {name} was not seen");
+    }
+
+    // a symbolic link instead of a profile, a copy kept outside the bundle
+    #[cfg(unix)]
+    {
+        let (d, out, t) = bundle("symlink", false);
+        let f = out.join("profiles").join(format!("{}.castp", first(&t)));
+        let outside = d.join("outside.castp");
+        fs::copy(&f, &outside).unwrap();
+        fs::remove_file(&f).unwrap();
+        std::os::unix::fs::symlink(&outside, &f).unwrap();
+        let r = verify_bundle(&out).unwrap();
+        assert!(!r.integrity_ok());
+        assert!(
+            r.problems.iter().any(|p| p.contains("symbolic link")),
+            "{:?}",
+            r.problems
+        );
+        // a symlinked log or table is refused as well
+        let (d, out, _) = bundle("symlink_table", false);
+        let tt = out.join("table.tsv");
+        let copy = d.join("table_copy.tsv");
+        fs::copy(&tt, &copy).unwrap();
+        fs::remove_file(&tt).unwrap();
+        std::os::unix::fs::symlink(&copy, &tt).unwrap();
+        assert!(verify_bundle(&out).is_err());
+    }
+
+    // a duplicated header key is an error, a duplicated row a problem
+    let (_, out, _) = bundle("dup_key", false);
+    let m = fs::read_to_string(out.join("manifest.tsv")).unwrap();
+    fs::write(
+        out.join("manifest.tsv"),
+        m.replacen("species\t", "species\tX\nspecies\t", 1),
+    )
+    .unwrap();
+    assert!(verify_bundle(&out).is_err());
+    let (_, out, _) = bundle("dup_row", false);
+    let m = fs::read_to_string(out.join("manifest.tsv")).unwrap();
+    let row = m.lines().last().unwrap().to_string();
+    fs::write(out.join("manifest.tsv"), format!("{m}{row}\n")).unwrap();
+    let r = verify_bundle(&out).unwrap();
+    assert!(
+        r.problems.iter().any(|p| p.contains("twice")),
+        "{:?}",
+        r.problems
+    );
+
+    // an unreadable log is an error, not "missing"
+    let (_, out, _) = bundle("log_unreadable", false);
+    fs::create_dir(out.join("log.tsv")).unwrap();
+    assert!(
+        verify_bundle(&out).is_err(),
+        "a log that cannot be read is not a missing log"
+    );
+    let (_, out, _) = bundle("log_binary", false);
+    fs::write(out.join("log.tsv"), [0xffu8, 0xfe, 0x00]).unwrap();
+    assert!(verify_bundle(&out).is_err());
+
+    // an unlisted file at the root
+    let (_, out, _) = bundle("extra_root", false);
+    fs::write(out.join("README.txt"), "not part of a bundle").unwrap();
+    let r = verify_bundle(&out).unwrap();
+    assert!(
+        r.problems.iter().any(|p| p.contains("README.txt")),
+        "{:?}",
+        r.problems
+    );
+
+    // a corrupt signature file: integrity can pass, authenticity never does
+    let (_, out, _) = bundle("sig_garbage", false);
+    fs::write(out.join("manifest.sig"), "garbage").unwrap();
+    let r = verify_bundle(&out).unwrap();
+    assert!(r.integrity_ok());
+    assert_eq!(r.signature, Signature::PresentNotVerified);
+    assert!(!r.authenticated());
+    let o = cast(&["cover", "verify", s(&out)]).unwrap();
+    assert!(o.contains("bundle_result\tintegrity_ok"), "{o}");
+    assert!(o.contains("authenticated\tno"), "{o}");
+    assert!(o.contains("present, not verified"), "{o}");
 }
