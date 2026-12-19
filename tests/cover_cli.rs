@@ -79,7 +79,7 @@ fn build_is_deterministic_and_refuses_low_n_and_mixed() {
     assert!(o1.contains("genomes\t39"), "{o1}");
     assert!(o1.contains("refused\t2"), "{o1}");
     let text = fs::read_to_string(&t1).unwrap();
-    assert!(text.starts_with("#cast_cover_table\t1\n"));
+    assert!(text.starts_with("#cast_cover_table\t2\n"));
     assert!(text.contains("low-n:1000000:4000000"));
     assert!(text.contains("\tmixed\t"));
     // the species default comes from data/min_n.tsv: KPN has one, ECO has none
@@ -358,4 +358,48 @@ fn id_verify_and_rebuild_commands() {
     fs::write(d.join("te.tsv"), text.replacen(id_a, &"0".repeat(64), 1)).unwrap();
     let e = cast(&["cover", "id", s(&d.join("te.tsv"))]).unwrap_err();
     assert!(e.contains("table_id does not match"), "{e}");
+}
+
+#[test]
+fn a_replaced_assembly_changes_the_id_and_verify_names_the_snapshot() {
+    let d = work("replaced");
+    let m = fs::read_to_string(matrix()).unwrap();
+    let names: Vec<&str> = m.lines().next().unwrap().split('\t').skip(1).collect();
+    let list = |replaced: Option<usize>| {
+        let mut t = String::from("accession\tsnapshot\tpublic_date\tn\tmixed\tprofile_hash\n");
+        for (i, a) in names.iter().enumerate() {
+            let v = if replaced == Some(i) { 7 } else { 0 };
+            t.push_str(&format!(
+                "{a}\t{}\t2025-01-{:02}\t4000000\t0\t{:064x}\n",
+                i / 8 + 1,
+                i + 1,
+                (i as u64 + 1) * 1000 + v
+            ));
+        }
+        t
+    };
+    let (ga, gb) = (d.join("ga.tsv"), d.join("gb.tsv"));
+    fs::write(&ga, list(None)).unwrap();
+    fs::write(&gb, list(Some(12))).unwrap(); // genome 12 is in snapshot 2
+    let (ta, tb) = (d.join("ta.tsv"), d.join("tb.tsv"));
+    for (g, t) in [(&ga, &ta), (&gb, &tb)] {
+        cast(&[
+            "cover",
+            "build",
+            "--matrix",
+            s(&matrix()),
+            "--genomes",
+            s(g),
+            "--species",
+            "KPN",
+            "--median-n",
+            "4000000",
+            "-o",
+            s(t),
+        ])
+        .unwrap();
+    }
+    let v = cast(&["cover", "verify", s(&ta), s(&tb)]).unwrap();
+    assert!(v.contains("result\tdiffer"), "{v}");
+    assert!(v.contains("first_differing_snapshot_index\t1"), "{v}");
 }

@@ -145,6 +145,10 @@ pub enum Refusal {
 pub struct Meta {
     pub snapshot: u32,
     pub public_date: String,
+    /// The profile hash of the genome (record 0010, 64 lowercase hex), or `-` when none is
+    /// given. In a table of chain version 2 it is part of the table id, so a replaced
+    /// assembly under the same accession changes the id.
+    pub profile_hash: String,
     /// `None`: registered. `Some`: refused, so it founds nothing and has no primary.
     pub refused: Option<Refusal>,
 }
@@ -154,9 +158,24 @@ impl Default for Meta {
         Meta {
             snapshot: 1,
             public_date: "0000-00-00".into(),
+            profile_hash: NO_HASH.into(),
             refused: None,
         }
     }
+}
+
+/// The profile hash of a genome that has none.
+pub const NO_HASH: &str = "-";
+
+/// The chain version a new table gets: 2 names the profile hash of every genome in the
+/// chain; 1 (the first version, accessions only) is still read and written unchanged.
+pub const CHAIN_VERSION: u32 = 2;
+
+fn is_hash(h: &str) -> bool {
+    h == NO_HASH
+        || (h.len() == 64
+            && h.bytes()
+                .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)))
 }
 
 /// The founder table of one specification version and one snapshot. Genomes are the
@@ -169,6 +188,8 @@ pub struct Table {
     pub species: String,
     /// The table version: 1 for a table built from a snapshot, +1 per merge.
     pub version: u32,
+    /// The table file and chain version: 1 (accessions) or 2 (accessions and profile hashes).
+    pub chain_version: u32,
     pub accessions: Vec<String>,
     /// One entry per genome: where it came from and whether it was registered.
     pub meta: Vec<Meta>,
@@ -236,6 +257,7 @@ pub fn build_table<F: Fn(usize, usize) -> u32>(
         params: params.clone(),
         species: String::new(),
         version: 1,
+        chain_version: CHAIN_VERSION,
         accessions,
         meta,
         founders,
@@ -270,6 +292,12 @@ impl Table {
     pub fn merge_append(&self, other: &Table) -> Result<Merge, CoverError> {
         if self.params != other.params {
             return Err(CoverError::ParamsDiffer);
+        }
+        if self.chain_version != other.chain_version {
+            return Err(CoverError::File(format!(
+                "tables of chain versions {} and {} cannot be merged: rebuild one",
+                self.chain_version, other.chain_version
+            )));
         }
         if self.species != other.species {
             return Err(CoverError::SpeciesDiffer(
@@ -334,6 +362,7 @@ impl Table {
                 params: self.params.clone(),
                 species: self.species.clone(),
                 version: self.version.max(other.version) + 1,
+                chain_version: self.chain_version,
                 accessions,
                 meta,
                 founders,
@@ -638,6 +667,8 @@ pub struct GenomeIn {
     pub key: GenomeKey,
     pub n: u64,
     pub mixed: bool,
+    /// The profile hash, or `-`.
+    pub profile_hash: String,
 }
 
 /// Build a table from genomes: put them in table order, refuse those that may not be
@@ -676,6 +707,7 @@ pub fn build_ordered<F: Fn(&str, &str) -> u32>(
         .map(|(g, refused)| Meta {
             snapshot: g.key.snapshot,
             public_date: g.key.public_date.clone(),
+            profile_hash: g.profile_hash.clone(),
             refused,
         })
         .collect();
@@ -686,6 +718,8 @@ pub fn build_ordered<F: Fn(&str, &str) -> u32>(
 
 /// The first line of a founder table file.
 pub const TABLE_MAGIC: &str = "#cast_cover_table\t1";
+/// The first line of a founder table file of chain version 2 (profile hashes in the chain).
+pub const TABLE_MAGIC_2: &str = "#cast_cover_table\t2";
 
 fn status_word(r: &Option<Refusal>) -> String {
     match r {
@@ -716,7 +750,8 @@ fn parse_status(w: &str) -> Option<Option<Refusal>> {
 /// that decides the table is a header line, so a table says how it was made.
 pub fn table_text(t: &Table, spec_version: &str) -> String {
     let p = &t.params;
-    let mut s = format!("{TABLE_MAGIC}\n");
+    let v2 = t.chain_version >= 2;
+    let mut s = format!("{}\n", if v2 { TABLE_MAGIC_2 } else { TABLE_MAGIC });
     let mut line = |k: &str, v: String| {
         s.push_str(k);
         s.push('\t');
@@ -748,19 +783,26 @@ pub fn table_text(t: &Table, spec_version: &str) -> String {
         let names: Vec<&str> = f.iter().map(|&g| t.accessions[g].as_str()).collect();
         line(&format!("founders_t{}", p.levels[li]), names.join(","));
     }
-    s.push_str("accession\tsnapshot\tpublic_date\tstatus");
+    s.push_str("accession\tsnapshot\tpublic_date");
+    if v2 {
+        s.push_str("\tprofile_hash");
+    }
+    s.push_str("\tstatus");
     for t_ in &p.levels {
         s.push_str(&format!("\tt{t_}"));
     }
     s.push('\n');
     for g in 0..t.accessions.len() {
         s.push_str(&format!(
-            "{}\t{}\t{}\t{}",
-            t.accessions[g],
-            t.meta[g].snapshot,
-            t.meta[g].public_date,
-            status_word(&t.meta[g].refused)
+            "{}\t{}\t{}",
+            t.accessions[g], t.meta[g].snapshot, t.meta[g].public_date
         ));
+        if v2 {
+            s.push('\t');
+            s.push_str(&t.meta[g].profile_hash);
+        }
+        s.push('\t');
+        s.push_str(&status_word(&t.meta[g].refused));
         for li in 0..p.levels.len() {
             s.push('\t');
             match t.primary[li][g] {
@@ -780,9 +822,16 @@ pub fn table_text(t: &Table, spec_version: &str) -> String {
 pub fn read_table_text(text: &str) -> Result<(Table, String), CoverError> {
     let bad = |m: String| CoverError::File(m);
     let mut lines = text.lines();
-    if lines.next() != Some(TABLE_MAGIC) {
-        return Err(bad("expected the magic line #cast_cover_table<TAB>1".into()));
-    }
+    let chain_version = match lines.next() {
+        Some(TABLE_MAGIC) => 1,
+        Some(TABLE_MAGIC_2) => 2,
+        _ => {
+            return Err(bad(
+                "expected the magic line #cast_cover_table<TAB>1 or 2".into()
+            ))
+        }
+    };
+    let v2 = chain_version == 2;
     let mut kv = BTreeMap::new();
     let mut header: Option<&str> = None;
     let mut rows: Vec<&str> = Vec::new();
@@ -856,10 +905,13 @@ pub fn read_table_text(text: &str) -> Result<(Table, String), CoverError> {
     let version: u32 = get("table_version")?
         .parse()
         .map_err(|_| bad("table_version: not a number".into()))?;
-    let mut want = vec!["accession", "snapshot", "public_date", "status"]
-        .into_iter()
-        .map(String::from)
-        .collect::<Vec<_>>();
+    let mut want = vec!["accession", "snapshot", "public_date"];
+    if v2 {
+        want.push("profile_hash");
+    }
+    want.push("status");
+    let mut want = want.into_iter().map(String::from).collect::<Vec<_>>();
+    let cut = if v2 { 5 } else { 4 }; // fields before the per-level primaries
     want.extend(levels.iter().map(|t| format!("t{t}")));
     if header.split('\t').collect::<Vec<_>>() != want {
         return Err(bad("column line does not match the ladder".into()));
@@ -878,9 +930,18 @@ pub fn read_table_text(text: &str) -> Result<(Table, String), CoverError> {
                 .parse()
                 .map_err(|_| bad(format!("row {r:?}: bad snapshot")))?,
             public_date: f[2].to_string(),
-            refused: parse_status(f[3]).ok_or_else(|| bad(format!("row {r:?}: bad status")))?,
+            profile_hash: if v2 {
+                if !is_hash(f[3]) {
+                    return Err(bad(format!("row {r:?}: bad profile_hash")));
+                }
+                f[3].to_string()
+            } else {
+                NO_HASH.to_string()
+            },
+            refused: parse_status(f[cut - 1])
+                .ok_or_else(|| bad(format!("row {r:?}: bad status")))?,
         });
-        for (li, v) in f[4..].iter().enumerate() {
+        for (li, v) in f[cut..].iter().enumerate() {
             prim_names[li].push(v);
         }
     }
@@ -948,6 +1009,7 @@ pub fn read_table_text(text: &str) -> Result<(Table, String), CoverError> {
         params,
         species: get("species")?.to_string(),
         version,
+        chain_version,
         accessions,
         meta,
         founders,
@@ -1025,20 +1087,33 @@ pub fn read_matrix(text: &str) -> Result<(Vec<String>, Vec<Vec<u32>>), CoverErro
 }
 
 /// Read the genome list of a table: TSV with the columns
-/// `accession snapshot public_date n mixed` (`mixed` is 0 or 1).
+/// `accession snapshot public_date n mixed` (`mixed` is 0 or 1), optionally followed by
+/// `profile_hash` (64 lowercase hex, or `-`); without it every genome has no hash.
 pub fn read_genomes(text: &str) -> Result<Vec<GenomeIn>, CoverError> {
     let bad = |m: String| CoverError::File(format!("genomes: {m}"));
     let mut lines = text.lines().filter(|l| !l.is_empty());
-    if lines.next() != Some("accession\tsnapshot\tpublic_date\tn\tmixed") {
-        return Err(bad(
-            "expected the column line accession, snapshot, public_date, n, mixed".into(),
-        ));
-    }
+    let cols = match lines.next() {
+        Some("accession\tsnapshot\tpublic_date\tn\tmixed") => 5,
+        Some("accession\tsnapshot\tpublic_date\tn\tmixed\tprofile_hash") => 6,
+        _ => {
+            return Err(bad(
+                "expected the column line accession, snapshot, public_date, n, mixed \
+                 (and optionally profile_hash)"
+                    .into(),
+            ))
+        }
+    };
     let mut out = Vec::new();
     for l in lines {
         let f: Vec<&str> = l.split('\t').collect();
-        if f.len() != 5 {
-            return Err(bad(format!("{l:?}: expected 5 fields")));
+        if f.len() != cols {
+            return Err(bad(format!("{l:?}: expected {cols} fields")));
+        }
+        let profile_hash = if cols == 6 { f[5] } else { NO_HASH };
+        if !is_hash(profile_hash) {
+            return Err(bad(format!(
+                "{l:?}: profile_hash must be 64 lowercase hex or -"
+            )));
         }
         out.push(GenomeIn {
             key: GenomeKey {
@@ -1049,6 +1124,7 @@ pub fn read_genomes(text: &str) -> Result<Vec<GenomeIn>, CoverError> {
                 accession: f[0].to_string(),
             },
             n: f[3].parse().map_err(|_| bad(format!("{l:?}: bad n")))?,
+            profile_hash: profile_hash.to_string(),
             mixed: match f[4] {
                 "0" => false,
                 "1" => true,
@@ -1068,29 +1144,42 @@ fn hex(b: &[u8]) -> String {
 }
 
 /// The hash chain of a table, one entry per snapshot in increasing snapshot order:
-/// `h_k = SHA-256(h_(k-1) || spec version || snapshot || sorted accessions of snapshot k)`,
+/// `h_k = SHA-256(h_(k-1) || spec version || snapshot || sorted accessions of snapshot k)`
+/// (chain version 1), and in chain version 2 each accession is followed by its profile hash
+/// and the input starts with a version tag, so a v1 id never equals a v2 id,
 /// with `h_0` of 32 zero bytes and every string and count length-prefixed (big endian), so
 /// no two different inputs give the same bytes. The accession lists include refused
 /// genomes: the chain names the universe, not the registered subset. Returns the snapshot
 /// number and the lowercase hex of each `h_k`. The last entry is the table id.
 pub fn chain(t: &Table, spec_version: &str) -> Vec<(u32, String)> {
-    let mut by_snapshot: BTreeMap<u32, Vec<&str>> = BTreeMap::new();
+    let v2 = t.chain_version >= 2;
+    let mut by_snapshot: BTreeMap<u32, Vec<(&str, &str)>> = BTreeMap::new();
     for (a, m) in t.accessions.iter().zip(&t.meta) {
-        by_snapshot.entry(m.snapshot).or_default().push(a);
+        by_snapshot
+            .entry(m.snapshot)
+            .or_default()
+            .push((a, m.profile_hash.as_str()));
     }
     let mut prev = [0u8; 32];
     let mut out = Vec::new();
     for (snap, mut accs) in by_snapshot {
         accs.sort_unstable();
         let mut h = Sha256::new();
+        if v2 {
+            h.update(b"cast-cover-chain-2\0");
+        }
         h.update(prev);
         h.update((spec_version.len() as u32).to_be_bytes());
         h.update(spec_version.as_bytes());
         h.update(snap.to_be_bytes());
         h.update((accs.len() as u64).to_be_bytes());
-        for a in accs {
+        for (a, ph) in accs {
             h.update((a.len() as u32).to_be_bytes());
             h.update(a.as_bytes());
+            if v2 {
+                h.update((ph.len() as u32).to_be_bytes());
+                h.update(ph.as_bytes());
+            }
         }
         prev = h.finalize().into();
         out.push((snap, hex(&prev)));
@@ -1211,6 +1300,7 @@ pub fn rebuild_tail<F: Fn(&str, &str) -> u32>(
                 g.key.accession == *a
                     && g.key.snapshot == m.snapshot
                     && g.key.public_date == m.public_date
+                    && (old.chain_version < 2 || g.profile_hash == m.profile_hash)
             });
     if !same {
         return Err(CoverError::File(format!(
@@ -1246,6 +1336,7 @@ pub fn rebuild_tail<F: Fn(&str, &str) -> u32>(
         .map(|(g, refused)| Meta {
             snapshot: g.key.snapshot,
             public_date: g.key.public_date.clone(),
+            profile_hash: g.profile_hash.clone(),
             refused,
         })
         .collect();
@@ -1254,6 +1345,7 @@ pub fn rebuild_tail<F: Fn(&str, &str) -> u32>(
             params: old.params.clone(),
             species: old.species.clone(),
             version: old.version,
+            chain_version: old.chain_version,
             accessions,
             meta,
             founders,

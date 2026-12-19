@@ -34,8 +34,14 @@ fn genomes(names: &[String], snap_of: impl Fn(usize) -> u32) -> Vec<GenomeIn> {
             },
             n: MEDIAN,
             mixed: false,
+            profile_hash: hash_of(i, 0),
         })
         .collect()
+}
+
+/// A stand-in profile hash for genome `i`, version `v` of its assembly.
+fn hash_of(i: usize, v: u64) -> String {
+    format!("{:064x}", (i as u64 + 1) * 1000 + v)
 }
 
 fn build(names: &[String], m: &[Vec<u32>], gs: Vec<GenomeIn>) -> Table {
@@ -52,6 +58,16 @@ fn build(names: &[String], m: &[Vec<u32>], gs: Vec<GenomeIn>) -> Table {
         &Params::default(),
     )
     .unwrap()
+}
+
+/// A table of chain version 1 (accessions only), as the first version of the file wrote it.
+fn build_v1(names: &[String], m: &[Vec<u32>], gs: Vec<GenomeIn>) -> Table {
+    let mut t = build(names, m, gs);
+    t.chain_version = 1;
+    for x in &mut t.meta {
+        x.profile_hash = NO_HASH.into();
+    }
+    t
 }
 
 struct Rng(u64);
@@ -89,9 +105,10 @@ fn input_order_never_matters_only_the_key() {
     }
 }
 
-fn golden() -> String {
+fn golden(v1: bool) -> String {
     let (names, m) = matrix();
-    let ok = build(&names, &m, genomes(&names, snap5));
+    let bld = if v1 { build_v1 } else { build };
+    let ok = bld(&names, &m, genomes(&names, snap5));
     // The fault case: a node that took the genomes of snapshots 3 to 5 in another order
     // (the last 23 genomes shuffled among those positions, so the snapshot membership
     // changes from snapshot 3 on).
@@ -106,7 +123,7 @@ fn golden() -> String {
         }
     };
     // the dates follow the position, as they would for a node that numbered by arrival
-    let bad = build(&names, &m, genomes(&names, snap_of));
+    let bad = bld(&names, &m, genomes(&names, snap_of));
     let mut s = String::new();
     for (label, t) in [("ok", &ok), ("shuffled", &bad)] {
         for (snap, h) in chain(t, SPEC) {
@@ -121,17 +138,50 @@ fn golden() -> String {
         c.first_diff.map(|x| x.0),
         c.comparisons
     ));
+    if !v1 {
+        // The replaced assembly: genome 12 (snapshot 2) is re-submitted under the same
+        // accession with another profile. Same distances, same addresses, other id,
+        // first differing snapshot 2 (index 1).
+        let mut gs = genomes(&names, snap5);
+        gs[12].profile_hash = hash_of(12, 7);
+        let rep = build(&names, &m, gs);
+        for (snap, h) in chain(&rep, SPEC) {
+            s.push_str(&format!("replaced\t{snap}\t{h}\n"));
+        }
+        s.push_str(&format!("replaced\ttable_id\t{}\n", table_id(&rep, SPEC)));
+        let c = compare_chains(&chain(&ok, SPEC), &chain(&rep, SPEC));
+        s.push_str(&format!(
+            "replaced_fault\t{:?}\t{:?}\t{}\n",
+            c.relation,
+            c.first_diff.map(|x| x.0),
+            c.comparisons
+        ));
+    }
     s
 }
 
+fn golden_file(name: &str) -> String {
+    let p = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/expected")
+        .join(name);
+    fs::read_to_string(&p).unwrap_or_default()
+}
+
 #[test]
-fn chain_matches_the_golden_file_and_the_fault_case_is_found() {
-    let got = golden();
-    let p = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/expected/cover_chain_golden.txt");
-    let want = fs::read_to_string(&p).unwrap_or_default();
+fn chain_v1_matches_its_golden_file_and_the_fault_case_is_found() {
     assert_eq!(
-        got, want,
-        "the chain bytes changed: the encoding of the chain is part of the spec version"
+        golden(true),
+        golden_file("cover_chain_golden.txt"),
+        "the v1 chain bytes changed: the encoding of the chain is part of the spec version"
+    );
+}
+
+#[test]
+fn chain_v2_matches_its_golden_file_with_shuffle_and_replaced_assembly() {
+    assert_eq!(
+        golden(false),
+        golden_file("cover_chain_v2_golden.txt"),
+        "the v2 chain bytes changed: the encoding of the chain is part of the spec version"
     );
 }
 
@@ -287,4 +337,61 @@ fn an_edited_table_file_fails_its_own_id() {
     let edited = text.replacen(&row, &format!("{}\t3\t", names[10]), 1);
     assert_ne!(edited, text);
     assert!(read_table_text(&edited).is_err());
+}
+
+#[test]
+fn a_replaced_assembly_changes_the_id_but_not_the_addresses_and_verify_names_the_snapshot() {
+    let (names, m) = matrix();
+    let ok = build(&names, &m, genomes(&names, snap5));
+    let mut gs = genomes(&names, snap5);
+    gs[12].profile_hash = hash_of(12, 7); // genome 12 is in snapshot 2
+    let rep = build(&names, &m, gs);
+    assert_ne!(table_id(&ok, SPEC), table_id(&rep, SPEC));
+    assert_eq!(ok.founders, rep.founders);
+    assert_eq!(ok.primary, rep.primary);
+    let c = compare_chains(&chain(&ok, SPEC), &chain(&rep, SPEC));
+    assert_eq!(c.first_diff.map(|x| x.0), Some(1));
+    // the version 1 chain of the same two tables cannot see it
+    let (mut a, mut b) = (ok.clone(), rep.clone());
+    a.chain_version = 1;
+    b.chain_version = 1;
+    assert_eq!(table_id(&a, SPEC), table_id(&b, SPEC));
+    // a v1 id never equals a v2 id
+    assert_ne!(table_id(&a, SPEC), table_id(&ok, SPEC));
+    // a tail rebuild from snapshot 3 refuses a changed hash before it
+    let mut gs2 = genomes(&names, snap5);
+    gs2[12].profile_hash = hash_of(12, 7);
+    let at: std::collections::BTreeMap<&str, usize> = names
+        .iter()
+        .enumerate()
+        .map(|(i, a)| (a.as_str(), i))
+        .collect();
+    assert!(rebuild_tail(&ok, 3, gs2.clone(), MEDIAN, |x, y| m[at[x]][at[y]]).is_err());
+    // from snapshot 2 on it rebuilds, and equals a full build of the replaced list
+    let (t, kept) = rebuild_tail(&ok, 2, gs2, MEDIAN, |x, y| m[at[x]][at[y]]).unwrap();
+    assert_eq!(kept, 8);
+    assert_eq!(table_text(&t, SPEC), table_text(&rep, SPEC));
+}
+
+#[test]
+fn a_version_1_table_file_is_still_read_and_written_unchanged() {
+    let (names, m) = matrix();
+    let t = build_v1(&names, &m, genomes(&names, snap5));
+    let text = table_text(&t, SPEC);
+    assert!(text.starts_with("#cast_cover_table\t1\n"));
+    assert!(!text.contains("profile_hash"));
+    let (back, spec) = read_table_text(&text).unwrap();
+    assert_eq!(back.chain_version, 1);
+    assert_eq!(back, t);
+    assert_eq!(table_text(&back, &spec), text);
+    // and a version 2 file says so
+    let v2 = table_text(&build(&names, &m, genomes(&names, snap5)), SPEC);
+    assert!(v2.starts_with("#cast_cover_table\t2\n"));
+    assert!(v2.contains("accession\tsnapshot\tpublic_date\tprofile_hash\tstatus"));
+    // a hash that is not 64 hex digits is refused
+    let bad = v2.replacen(&hash_of(3, 0), "XYZ", 1);
+    assert!(read_table_text(&bad).is_err());
+    // tables of the two versions do not merge
+    let t2 = build(&names, &m, genomes(&names, snap5));
+    assert!(t.merge_append(&t2).is_err());
 }

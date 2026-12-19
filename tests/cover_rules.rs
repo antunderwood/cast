@@ -279,6 +279,11 @@ fn sample_table(delta: u32, ladder: &[u32]) -> Table {
             key: key(1 + (i / 100) as u32, "2025-03-01", &format!("GCA_{i:09}.1")),
             n: if i == 7 { 10 } else { 1000 },
             mixed: i == 11,
+            profile_hash: if i % 2 == 0 {
+                format!("{:064x}", i + 1)
+            } else {
+                "-".into()
+            },
         })
         .collect();
     let params = Params {
@@ -369,7 +374,7 @@ fn a_damaged_table_file_is_refused_with_the_reason() {
         assert!(e.contains(why), "{e:?} should mention {why:?}");
     };
     refuse(
-        good.replacen("#cast_cover_table\t1", "#cast_cover_table\t2", 1),
+        good.replacen("#cast_cover_table\t2", "#cast_cover_table\t3", 1),
         "magic",
     );
     refuse(

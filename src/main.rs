@@ -1503,6 +1503,13 @@ fn run_cover(c: CoverCommand, out: &mut impl Write) -> Result<()> {
         }
         CoverCommand::Verify { a, b } => {
             let ((ta, sa), (tb, sb)) = (read_cover_table(&a)?, read_cover_table(&b)?);
+            anyhow::ensure!(
+                ta.chain_version == tb.chain_version,
+                "the tables have chain versions {} and {}: their ids cannot be compared, rebuild \
+                 the older one",
+                ta.chain_version,
+                tb.chain_version
+            );
             let (ca, cb) = (cover::chain(&ta, &sa), cover::chain(&tb, &sb));
             let r = cover::compare_chains(&ca, &cb);
             let word = match r.relation {
