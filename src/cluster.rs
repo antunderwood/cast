@@ -322,6 +322,77 @@ pub fn cluster_table<F: Fn(&str, &str) -> u32>(table: &Table, levels: &[u32], di
     n
 }
 
+/// How many exact distances `cluster_table_by_region` asked for, against all pairs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct EdgeCost {
+    /// Exact distances computed: each genome to the founders at or before it, and to the
+    /// earlier genomes of its candidate regions.
+    pub computed: u64,
+    /// Distances to earlier genomes that were skipped because their region is not in the ball.
+    pub skipped: u64,
+    /// Earlier genomes in all (the all-pairs count).
+    pub all_pairs: u64,
+}
+
+/// Name every registered genome like `cluster_table`, but take the candidate edges of a new
+/// genome from exact distances to every earlier genome whose t250 primary (level 0 of the
+/// table, the region) lies in the new genome's t250 ball (record 0022, SYNTHESIS section 11).
+/// No signature index is involved: a skipped pair is one whose regions are not linked.
+///
+/// On a metric this loses no edge of at most `t` for `t` at most the ball radius minus the
+/// founder separation; filtered d is not a metric, so what is lost on real data is measured
+/// by comparing with `cluster_table`, not assumed. A missed edge delays a merge, it never
+/// makes a false one.
+pub fn cluster_table_by_region<F: Fn(&str, &str) -> u32>(
+    table: &Table,
+    levels: &[u32],
+    dist: F,
+) -> (Names, EdgeCost) {
+    assert!(
+        !table.params.levels.is_empty(),
+        "the table needs a region level"
+    );
+    let mut n = Names::new(levels, table);
+    let (mut computed, mut skipped, mut all) = (0u64, 0u64, 0u64);
+    for (g, acc) in table.accessions.iter().enumerate() {
+        if table.meta[g].refused.is_some() {
+            continue;
+        }
+        let a = &table.accessions[g];
+        let addr = table.address_registered(g, |f| dist(a, &table.accessions[f]));
+        computed += table.founders[0].iter().filter(|&&f| f <= g).count() as u64;
+        let ball = &addr.ball[0];
+        let mut cand = std::collections::BTreeMap::new();
+        for h in 0..g {
+            if table.meta[h].refused.is_some() {
+                continue;
+            }
+            all += 1;
+            let Some(p) = table.primary[0][h] else {
+                continue;
+            };
+            if ball.binary_search(&p).is_ok() {
+                cand.insert(table.accessions[h].as_str(), dist(a, &table.accessions[h]));
+                computed += 1;
+            } else {
+                skipped += 1;
+            }
+        }
+        n.add(acc, &table.meta[g].public_date, |o| {
+            cand.get(o).copied().unwrap_or(u32::MAX)
+        })
+        .expect("table accessions are unique registered keys");
+    }
+    (
+        n,
+        EdgeCost {
+            computed,
+            skipped,
+            all_pairs: all,
+        },
+    )
+}
+
 // ------------------------------------------------------------------ log, resolution, head
 
 /// Resolve an old name at a level: follow the log forward while a row has the name as `old`.

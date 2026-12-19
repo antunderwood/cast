@@ -328,6 +328,10 @@ enum CoverCommand {
         /// Output alias log.
         #[arg(long)]
         log: PathBuf,
+        /// Take edges from every earlier genome instead of only those whose t250
+        /// region is in the new genome's t250 ball (the default; SYNTHESIS section 11).
+        #[arg(long)]
+        all_pairs: bool,
         /// Output names table (accession, region, one column per level).
         #[arg(short, long)]
         output: PathBuf,
@@ -1571,6 +1575,7 @@ fn run_cover(c: CoverCommand, out: &mut impl Write) -> Result<()> {
             matrix,
             levels,
             log,
+            all_pairs,
             output,
         } => {
             use cast::cluster;
@@ -1599,7 +1604,19 @@ fn run_cover(c: CoverCommand, out: &mut impl Write) -> Result<()> {
                     "genome {a} is not in the matrix"
                 );
             }
-            let n = cluster::cluster_table(&t, &lv, |a, b| mat[at[a]][at[b]]);
+            let dist = |a: &str, b: &str| mat[at[a]][at[b]];
+            let (n, cost) = if all_pairs || t.params.levels.is_empty() {
+                (cluster::cluster_table(&t, &lv, dist), None)
+            } else {
+                let (n, c) = cluster::cluster_table_by_region(&t, &lv, dist);
+                (n, Some(c))
+            };
+            if let Some(c) = cost {
+                eprintln!(
+                    "edges: {} exact distances computed, {} of {} earlier pairs skipped (region not in the ball)",
+                    c.computed, c.skipped, c.all_pairs
+                );
+            }
             let id = cover::table_id(&t, &spec);
             std::fs::write(&log, cluster::log_text(&n.log, &spec, &id))
                 .with_context(|| format!("writing {}", log.display()))?;

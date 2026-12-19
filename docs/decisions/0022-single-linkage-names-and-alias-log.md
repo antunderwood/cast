@@ -30,7 +30,7 @@ Commands: `cast cover names` (names table and log), `cast cover resolve`, `cast 
 
 ## Limits (state these wherever the names are shown)
 
-- Names are exact over the edges that were given. This code takes a distance function; it does not shortlist. A missed edge delays a merge, it never makes a false claim. Signature recall on real sets beyond 200 Enteritidis is not measured (synthesis section 9 item 3).
+- Candidate edges (SYNTHESIS section 11): a new genome is compared by exact d with every earlier genome whose t250 primary lies in its t250 ball (`cluster_table_by_region`, the default of `cast cover names`; `--all-pairs` opts out). No signature index. On the real sets this gave names identical to all pairs at t50 to t5 (0 genomes differ on Klebsiella 39 and jejuni 300) and skipped 0 of 741 and 36,208 of 44,850 earlier pairs (81%). On a metric no edge of at most t is lost when t is at most the ball radius minus the separation; filtered d is not a metric, so this is measured, on two sets. Founder distances are counted too, so computed can exceed the pairs on small sets (780 against 741 on Klebsiella). Names are exact over the edges that were given. A missed edge delays a merge, it never makes a false claim. Signature recall on real sets beyond 200 Enteritidis is not measured (synthesis section 9 item 3).
 - Single linkage chains: width is not bounded by t and giant clusters occur in clonal species and at coarse levels. Widths are published, not promised.
 - The incremental code is O(members) per arrival per level; it is a reference implementation, not a scalable one.
 - Order is pinned by the table; a lab on another head gets other regions and other earliest-key choices until it appends. The chain detects it.

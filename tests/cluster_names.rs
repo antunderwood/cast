@@ -409,3 +409,41 @@ fn the_head_covers_table_and_log_and_the_log_file_refuses_edits() {
     }];
     assert!(check_log(&t, &bad).is_err());
 }
+
+#[test]
+fn region_candidates_give_the_all_pairs_names_on_real_data_and_skip_pairs() {
+    // SYNTHESIS section 11: edges come from exact d to earlier genomes whose t250 primary is
+    // in the new genome's t250 ball, no signature index. Measured against all pairs.
+    for (file, per) in [
+        ("cover_kleb39_matrix.tsv", 8),
+        ("cover_cj300_matrix.tsv", 50),
+    ] {
+        let (names, m) = matrix(file);
+        let t = table(&names, &m, genomes(&names, per));
+        let at: BTreeMap<&str, usize> = names
+            .iter()
+            .enumerate()
+            .map(|(i, a)| (a.as_str(), i))
+            .collect();
+        let full = names_of(&t, &names, &m);
+        let (n, cost) = cluster_table_by_region(&t, &LEVELS, |a, b| m[at[a]][at[b]]);
+        eprintln!("{file}: {cost:?}");
+        let mut differ = 0;
+        for li in 0..LEVELS.len() {
+            for a in &t.accessions {
+                if n.name_of(li, a) != full.name_of(li, a) {
+                    differ += 1;
+                }
+            }
+        }
+        eprintln!("{file}: genomes with another name than all pairs: {differ}");
+        assert_eq!(differ, 0, "{file}");
+        // pinned counts: exact distances skipped because the region is not in the ball
+        let want = if file.contains("kleb") {
+            (0, 741)
+        } else {
+            (36208, 44850)
+        };
+        assert_eq!((cost.skipped, cost.all_pairs), want, "{file}");
+    }
+}
