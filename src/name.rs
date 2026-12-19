@@ -179,6 +179,11 @@ pub enum NameError {
          flagged mixed"
     )]
     NoMixtureLimit(String),
+    #[error(
+        "--min-n-guard: species {0} has no minimum-n value in this spec version, so no genome \
+         of it can be flagged low-n (data/min_n.tsv)"
+    )]
+    NoMinN(String),
     #[error("--mask-reports {}: no mask report <accession>.mask.tsv for {missing}", dir.display())]
     MaskReportsMissing { dir: PathBuf, missing: String },
 }
@@ -369,6 +374,11 @@ pub struct Record {
     /// The mask report of the genome has the flag `mixed` (record 0017, issue
     /// 85): the genome founds no cluster and bridges no two clusters.
     pub mixed: bool,
+    /// The genome has the flag `low-n` (record 0018 draft): its best shared-site
+    /// count with the species reference set is under half the species median, so
+    /// a 0 to 2 SNP call is refused. It founds no cluster and bridges no two
+    /// clusters, like `mixed`, and keeps a label.
+    pub low_n: bool,
     pub mask: String,
     /// Coarse to fine. A private isolate has only the levels it joined. A
     /// genome flagged `mixed` has all 8; below the last level it joined, the
@@ -914,6 +924,7 @@ pub fn record_json(r: &Record) -> String {
     let words: Vec<&str> = [
         (r.private.is_some_and(|m| m.ont_only), "\"ont-only\""),
         (r.mixed, "\"mixed\""),
+        (r.low_n, "\"low-n\""),
     ]
     .iter()
     .filter(|(on, _)| *on)
@@ -1204,7 +1215,30 @@ pub fn build_flagged(
     load: &Loader<'_>,
     res: Resources,
 ) -> Result<(FounderTable, Vec<Record>), NameError> {
+    build_guarded(species, previous, snapshots, mixed, false, load, res)
+}
+
+/// [`build_flagged`], and with `min_n_guard` the minimum shared-site guard (record
+/// 0018 draft): a genome whose best `n` with the genomes before it is under half
+/// the species median `n` ([`crate::minn::median_n`]) is flagged `low-n`. It
+/// follows the leader rule like any other genome, but founds nothing and keeps
+/// the levels it joined, as a `mixed` genome does, and its record carries the flag
+/// word `low-n`. Refused for a species with no value.
+pub fn build_guarded(
+    species: &str,
+    previous: Option<(FounderTable, Vec<PublicGenome>)>,
+    snapshots: &[Snapshot],
+    mixed: &BTreeSet<String>,
+    min_n_guard: bool,
+    load: &Loader<'_>,
+    res: Resources,
+) -> Result<(FounderTable, Vec<Record>), NameError> {
     check_species(species)?;
+    let min_n_median = if min_n_guard {
+        Some(crate::minn::median_n(species).ok_or_else(|| NameError::NoMinN(species.to_string()))?)
+    } else {
+        None
+    };
     res.check()?;
     let spec_version = crate::SPEC_VERSION.to_string();
     let mut state = State::new();
@@ -1267,6 +1301,7 @@ pub fn build_flagged(
             ids,
             earlier,
             entries,
+            min_n_median,
         },
         &flagged,
         &leader,
@@ -1296,6 +1331,11 @@ pub(crate) struct Run<'a> {
     pub(crate) ids: Vec<String>,
     pub(crate) earlier: Vec<PublicGenome>,
     pub(crate) entries: Vec<Entry>,
+    /// The species median `n` of the minimum shared-site guard (record 0018
+    /// draft), or `None` for no guard. A genome whose best `n` with the genomes
+    /// named before it is under half of it is flagged `low-n`; the first genome
+    /// of a species has no reference set and is never flagged.
+    pub(crate) min_n_median: Option<u64>,
 }
 
 /// The distances and the naming of [`build_flagged`] (see there), with the
@@ -1317,6 +1357,7 @@ pub(crate) fn name_entries(
         ids,
         mut earlier,
         entries,
+        min_n_median,
     } = run;
     let params = FilterParams::default();
     let cx = Compare {
@@ -1401,8 +1442,13 @@ pub(crate) fn name_entries(
                 name(&state, e, sites[gi], &pair)?
             };
             // A genome flagged `mixed` is not eligible to found (record 0017):
-            // it keeps the levels it joined and founds nowhere.
-            let flagged = flagged(&g.accession);
+            // it keeps the levels it joined and founds nowhere. A genome flagged
+            // `low-n` (record 0018 draft) is treated in the same way.
+            let mixed_flag = flagged(&g.accession);
+            let best_n = dist[m].iter().map(|c| c.unfiltered.n).max().unwrap_or(0);
+            let low_n =
+                min_n_median.is_some_and(|med| gi > 0 && crate::minn::is_low_n(best_n, med));
+            let flagged = mixed_flag || low_n;
             let joined = levels.len();
             if flagged {
                 // Below its cut it has no founder, but keeps its lists (Ant,
@@ -1466,7 +1512,7 @@ pub(crate) fn name_entries(
                 snapshot_id: e.snapshot_id.clone(),
                 first_public_date: g.first_public_date.clone(),
                 founders: founders.clone(),
-                mixed: flagged,
+                mixed: mixed_flag,
             });
             records.push(Record {
                 spec_version: spec_version.clone(),
@@ -1478,7 +1524,8 @@ pub(crate) fn name_entries(
                 profile_hash: g.profile_hash.clone(),
                 first_public_date: Some(g.first_public_date.clone()),
                 read_platform: Some(g.read_platform.clone()),
-                mixed: flagged,
+                mixed: mixed_flag,
+                low_n,
                 mask: MASK_STATEMENT.to_string(),
                 levels,
                 anchors_snapshot_id: e.snapshot_id.clone(),

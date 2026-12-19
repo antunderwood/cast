@@ -63,6 +63,12 @@ enum Command {
         /// [default: 0.001]. Refused with --recomb-filter off.
         #[arg(long)]
         alpha: Option<f64>,
+        /// Minimum shared-site guard (record 0018 draft) for this species code:
+        /// adds a column low_n, true when n is under half the species median n
+        /// (data/min_n.tsv). d and n are printed as before; a low_n pair is not
+        /// to back a 0 to 2 SNP call. Refused for a species with no value.
+        #[arg(long, value_name = "SPECIES")]
+        min_n_guard: Option<String>,
     },
     /// d and n for one pair with bracket alignment (R2, record 0009), as TSV.
     ///
@@ -90,6 +96,10 @@ enum Command {
         /// Filter family-wise error rate [default: 0.001].
         #[arg(long)]
         alpha: Option<f64>,
+        /// Minimum shared-site guard (record 0018 draft) for this species code,
+        /// on the exact n: adds a column low_n. Refused for a species with no value.
+        #[arg(long, value_name = "SPECIES")]
+        min_n_guard: Option<String>,
     },
     /// Make a site-keyed sketch (SPEC 5) from one profile file.
     ///
@@ -242,6 +252,14 @@ enum NameCommand {
         /// profile hash again.
         #[arg(long, value_name = "N", value_parser = clap::value_parser!(u64).range(2..))]
         max_profiles_in_memory: Option<u64>,
+        /// Minimum shared-site guard (record 0018 draft): a genome whose best
+        /// shared-site count with the genomes named before it is under half the
+        /// species median n (data/min_n.tsv) gets the flag low-n: it keeps a
+        /// label, founds no cluster and bridges no two clusters. The first genome
+        /// of a species has no reference set and is not flagged. Refused for a
+        /// species with no value.
+        #[arg(long)]
+        min_n_guard: bool,
         /// Folder of mask reports of `cast mask` (record 0017, issue 85), one
         /// per genome of the snapshots, named <accession>.mask.tsv (as
         /// profiles are <accession>.castp). Every genome of the snapshots must
@@ -333,6 +351,13 @@ enum NameCommand {
         /// checks before any distance, and again in its block.
         #[arg(long, value_name = "N", value_parser = clap::value_parser!(u64).range(2..))]
         max_profiles_in_memory: Option<u64>,
+        /// Minimum shared-site guard (record 0018 draft): an isolate whose best
+        /// shared-site count with any public genome is under half the species
+        /// median n (data/min_n.tsv) carries the flag low-n in its record. It
+        /// stays named, founds nothing and bridges no two clusters; d and n are
+        /// unchanged. Refused for a species with no value.
+        #[arg(long)]
+        min_n_guard: bool,
         /// Folder of mask reports of `cast mask` (record 0017, issue 85), one
         /// per isolate, named <stem>.mask.tsv, where <stem> is the profile file
         /// stem (the isolate's name in its record). Every isolate must have
@@ -661,7 +686,15 @@ fn run() -> Result<()> {
             assembly_b,
             window,
             alpha,
+            min_n_guard,
         } => {
+            let guard_median = match &min_n_guard {
+                Some(sp) => Some(
+                    cast::minn::median_n(sp)
+                        .ok_or_else(|| cast::minn::MinNError::NoValue(sp.clone()))?,
+                ),
+                None => None,
+            };
             let params = cast::FilterParams::new(
                 window.unwrap_or(cast::DEFAULT_WINDOW),
                 alpha.unwrap_or(cast::DEFAULT_ALPHA),
@@ -682,11 +715,16 @@ fn run() -> Result<()> {
                 "spec_version\ta_hash\tb_hash\td_exact\tn_exact\td\tn\td_filtered\tn_filtered\t\
                  masked_positions\tmasked_differences\tbracket_substitutions\tindel_events\t\
                  aligned_bases\tbrackets_compared\tskipped_too_long\tskipped_length_difference\t\
-                 skipped_divergent\tskipped_ambiguous_indel\tw\talpha"
+                 skipped_divergent\tskipped_ambiguous_indel\tw\talpha{}",
+                if guard_median.is_some() {
+                    "\tlow_n"
+                } else {
+                    ""
+                }
             )?;
             writeln!(
                 out,
-                "{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}",
+                "{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}{}",
                 pa.spec_version(),
                 pa.hash(),
                 pb.hash(),
@@ -707,7 +745,11 @@ fn run() -> Result<()> {
                 r.skipped.divergent,
                 r.skipped.ambiguous_indel,
                 params.window(),
-                params.alpha()
+                params.alpha(),
+                guard_median.map_or(String::new(), |med| format!(
+                    "\t{}",
+                    cast::minn::is_low_n(r.exact.n, med)
+                ))
             )?;
         }
         Command::Dist {
@@ -715,7 +757,15 @@ fn run() -> Result<()> {
             recomb_filter,
             window,
             alpha,
+            min_n_guard,
         } => {
+            let guard_median = match &min_n_guard {
+                Some(sp) => Some(
+                    cast::minn::median_n(sp)
+                        .ok_or_else(|| cast::minn::MinNError::NoValue(sp.clone()))?,
+                ),
+                None => None,
+            };
             if recomb_filter == OnOff::Off && (window.is_some() || alpha.is_some()) {
                 anyhow::bail!("--window and --alpha have no effect with --recomb-filter off");
             }
@@ -737,7 +787,12 @@ fn run() -> Result<()> {
             writeln!(
                 out,
                 "spec_version\ta_hash\tb_hash\td\tn\td_per_mb_shared\t\
-                 d_filtered\tn_filtered\tmasked_sites\tmasked_differences\tw\talpha"
+                 d_filtered\tn_filtered\tmasked_sites\tmasked_differences\tw\talpha{}",
+                if guard_median.is_some() {
+                    "\tlow_n"
+                } else {
+                    ""
+                }
             )?;
             for i in 0..loaded.len() {
                 for j in i + 1..loaded.len() {
@@ -768,11 +823,15 @@ fn run() -> Result<()> {
                         .map_or_else(|| "NA".to_string(), |x| format!("{x:.3}"));
                     writeln!(
                         out,
-                        "{}\t{ha}\t{hb}\t{}\t{}\t{per_mb}\t{}",
+                        "{}\t{ha}\t{hb}\t{}\t{}\t{per_mb}\t{}{}",
                         a.spec_version(),
                         c.d,
                         c.n,
-                        filter.join("\t")
+                        filter.join("\t"),
+                        guard_median.map_or(String::new(), |med| format!(
+                            "\t{}",
+                            cast::minn::is_low_n(c.n, med)
+                        ))
                     )?;
                 }
             }
@@ -844,6 +903,7 @@ fn run() -> Result<()> {
             spoken,
             threads,
             max_profiles_in_memory,
+            min_n_guard,
             mask_reports,
         }) => {
             let lists = snapshots
@@ -899,8 +959,15 @@ fn run() -> Result<()> {
                 warn_mask_reports(f, "genome");
             }
             let mixed = flags.as_ref().map(|f| f.mixed.clone()).unwrap_or_default();
-            let (table, recs) =
-                cast::name::build_flagged(&species, previous, &lists, &mixed, &load, res)?;
+            let (table, recs) = cast::name::build_guarded(
+                &species,
+                previous,
+                &lists,
+                &mixed,
+                min_n_guard,
+                &load,
+                res,
+            )?;
             // Spoken forms before any file is written: a label they cannot read
             // stops the run with nothing on disk.
             let spoken = if spoken {
@@ -933,6 +1000,7 @@ fn run() -> Result<()> {
             output,
             threads,
             max_profiles_in_memory,
+            min_n_guard,
             mask_reports,
             profiles,
         }) => {
@@ -947,6 +1015,7 @@ fn run() -> Result<()> {
                 output: &output,
                 threads: threads as usize,
                 max_profiles: max_profiles_in_memory.map(profiles_limit).transpose()?,
+                min_n_guard,
             };
             let summary =
                 cast::name_assign::run_with_mask_reports(&options, mask_reports.as_deref())?;

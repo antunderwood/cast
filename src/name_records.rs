@@ -287,7 +287,9 @@ pub(crate) fn record_flags(v: &Json) -> Result<Vec<String>, String> {
     let mut out: Vec<String> = Vec::new();
     for w in items {
         match w {
-            Json::Str(x) if (x == "ont-only" || x == "mixed") && !out.contains(x) => {
+            Json::Str(x)
+                if (x == "ont-only" || x == "mixed" || x == "low-n") && !out.contains(x) =>
+            {
                 out.push(x.clone())
             }
             _ => return Err(format!("flags: {w:?} is not a known word, or is repeated")),
@@ -299,6 +301,14 @@ pub(crate) fn record_flags(v: &Json) -> Result<Vec<String>, String> {
 /// The record has the flag `mixed` (record 0017, issue 85).
 pub(crate) fn record_mixed(v: &Json) -> Result<bool, String> {
     Ok(record_flags(v)?.iter().any(|w| w == "mixed"))
+}
+
+/// The record has the flag `mixed` or `low-n`: the genome founds no cluster and
+/// bridges no two clusters (records 0017 and 0018 draft).
+pub(crate) fn record_held(v: &Json) -> Result<bool, String> {
+    Ok(record_flags(v)?
+        .iter()
+        .any(|w| w == "mixed" || w == "low-n"))
 }
 
 /// The file name of the mask report of a genome in a `--mask-reports` folder:

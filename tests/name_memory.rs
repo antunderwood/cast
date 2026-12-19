@@ -342,6 +342,7 @@ fn assign_limits_give_the_same_bytes() {
             output: &out,
             threads: 8,
             max_profiles: limit,
+            min_n_guard: false,
         })
         .unwrap();
         assert_eq!(read(&out), want, "library assign records, limit {limit:?}");

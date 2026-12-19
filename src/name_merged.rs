@@ -31,7 +31,7 @@ use crate::name::{
     LADDER,
 };
 use crate::name_records::{
-    check_level_ts, json_list, json_string, read_json_lines, record_mixed, Json,
+    check_level_ts, json_list, json_string, read_json_lines, record_held, Json,
 };
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::fmt::Write as _;
@@ -692,7 +692,8 @@ fn levels_expected_private(v: &Json) -> Result<usize, String> {
 pub(crate) fn links_of(v: &Json, source: Source) -> Result<RecordLinks, String> {
     let raw = json_list(v, "levels")?;
     let want = levels_expected(v)?;
-    let mixed = record_mixed(v)?;
+    // Held: flagged `mixed` or `low-n`; the join is not made through it.
+    let mixed = record_held(v)?;
     if raw.len() != want {
         return Err(format!(
             "{} levels, expected {want} (t {} first): the record is cut short",

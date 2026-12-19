@@ -66,6 +66,10 @@ pub struct Options<'a> {
     /// At most this many profiles in memory at once (issue 71), 2 or more;
     /// `None`: every isolate is held at once.
     pub max_profiles: Option<usize>,
+    /// Apply the minimum shared-site guard (record 0018 draft): an isolate whose
+    /// best `n` with the public genomes is under half the species median carries
+    /// the flag `low-n`. Refused for a species with no value.
+    pub min_n_guard: bool,
 }
 
 /// What a run did.
@@ -238,6 +242,9 @@ pub fn run_with_mask_reports(
     check_table(&table, None)?;
     if let Some((lab, _)) = o.provisional {
         check_lab_code(lab)?;
+    }
+    if o.min_n_guard && crate::minn::median_n(&table.species).is_none() {
+        return Err(NameError::NoMinN(table.species.clone()));
     }
     let public = crate::name_records::read_public_records(o.records, &table)?;
     let founders: HashSet<&str> = table.rows.iter().map(|r| r.accession.as_str()).collect();
@@ -456,6 +463,12 @@ fn assign(
         let window = res.window(rows.len());
         compare_columns(&rows, public, window, &mut sites, &mut dist, &cx)?;
         let own_sites: Vec<usize> = rows.iter().map(|p| p.sites().len()).collect();
+        // The best shared-site count with any public genome: the isolate's `n`
+        // against the species reference set (record 0018 draft).
+        let best_n: Vec<u64> = dist
+            .iter()
+            .map(|row| row.iter().map(|c| c.unfiltered.n).max().unwrap_or(0))
+            .collect();
         drop(rows);
         for (m, i) in block.iter().enumerate() {
             let Naming {
@@ -521,6 +534,10 @@ fn assign(
                 first_public_date: None,
                 read_platform: o.read_platform.map(str::to_string),
                 mixed: mixed.contains(&i.name),
+                low_n: o.min_n_guard
+                    && crate::minn::guard(&species, best_n[m], false)
+                        .map_err(|_| NameError::NoMinN(species.clone()))?
+                        .low_n,
                 mask: PRIVATE_MASK_STATEMENT.to_string(),
                 levels,
                 anchors_snapshot_id: snapshot_id.clone(),

@@ -13,6 +13,7 @@ pub mod bracket;
 pub mod distance;
 pub mod io;
 pub mod mask;
+pub mod minn;
 pub mod name;
 pub mod name_assign;
 pub mod name_merged;

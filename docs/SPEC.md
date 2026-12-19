@@ -724,6 +724,9 @@ at least:
   `d(A, B) = d(B, A)`, determinism, `d(A, A) = 0` and invariance under contig order,
   orientation and case (`tests/bracket_props.rs`); the spike-in acceptance tests F1 to
   F5 (`tests/flank_spike.rs`);
+- the minimum shared-site guard (record 0018, draft): the boundary at half the
+  species median, no change to `d` or `n`, a flagged genome never founds or bridges,
+  and a species with no value is refused (`tests/min_n_guard.rs`);
 - single-copy before the mask (record 0007): a genome with a two-copy repeat, three
   bases of one copy masked, has no site of the other copy, and masking the other
   copy instead gives profiles that agree at every shared site
