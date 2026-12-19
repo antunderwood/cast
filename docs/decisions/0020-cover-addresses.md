@@ -1,6 +1,6 @@
 # 0020: Cover addresses for stable, merge-only, human-usable labels (draft)
 
-- Status: draft, not posted, for Margus to review. Supersedes nothing until accepted. Candidate to replace the leader rule of SPEC 7.3 for the public address, and to be ported by the Rust thread.
+- Status: draft, not posted, for Margus to review. **Alternative since 19 Dec:** the label decision of the workflow thread (record 0022) keeps only the t250 table of this record and names the finer levels by single linkage; the cover ball, delta, check character and seven-level ladder stay in the code and tests as an alternative. Supersedes nothing until accepted. Candidate to replace the leader rule of SPEC 7.3 for the public address, and to be ported by the Rust thread.
 - Date: 2026-12-19
 - Kind: scientific
 - Evidence: `RESULTS.md` (held-out simulated seeds 11 to 20, real 200 S. Enteritidis assemblies, real 39 genome Klebsiella outbreak). Pre-registered tests: `acceptance_tests.md`.

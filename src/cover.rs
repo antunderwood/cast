@@ -1,3 +1,9 @@
+//! ALTERNATIVE LABEL DESIGN. The labels synthesis chose, for the recommended path, one pinned
+//! founder table at t250 (this module with a ladder of `[250]`) plus single-linkage cluster
+//! names and an alias log (`crate::cluster`, record 0022 draft). The cover ball, delta, the
+//! seven-level ladder, the check character and the tile logic below are kept, tested, as an
+//! alternative; they are not on the recommended path.
+//!
 //! Cover addresses: stable, merge-only, human-usable labels (decision draft of the
 //! labels thread, `SPEC_cover_address.md`; ported from its reference crate `cast-labels`).
 //!
@@ -1147,7 +1153,8 @@ fn hex(b: &[u8]) -> String {
 /// `h_k = SHA-256(h_(k-1) || spec version || snapshot || sorted accessions of snapshot k)`
 /// (chain version 1), and in chain version 2 each accession is followed by its profile hash
 /// and the input starts with a version tag, so a v1 id never equals a v2 id,
-/// with `h_0` of 32 zero bytes and every string and count length-prefixed (big endian), so
+/// with `h_0` of 32 zero bytes (in chain version 2, the hash of the table's rules: ladder,
+/// delta, separation, refusal fractions) and every string and count length-prefixed (big endian), so
 /// no two different inputs give the same bytes. The accession lists include refused
 /// genomes: the chain names the universe, not the registered subset. Returns the snapshot
 /// number and the lowercase hex of each `h_k`. The last entry is the table id.
@@ -1160,7 +1167,28 @@ pub fn chain(t: &Table, spec_version: &str) -> Vec<(u32, String)> {
             .or_default()
             .push((a, m.profile_hash.as_str()));
     }
-    let mut prev = [0u8; 32];
+    // Version 2 starts the chain from the table's rules, so two tables built under different
+    // ladders, deltas or refusal rules never share an id. Version 1 starts from zeros.
+    let mut prev = if v2 {
+        let p = &t.params;
+        let text = format!(
+            "cast-cover-params-2\0ladder={};delta={};sep={}/{};low_n={}/{};refuse_mixed={}",
+            p.levels
+                .iter()
+                .map(u32::to_string)
+                .collect::<Vec<_>>()
+                .join(","),
+            p.delta,
+            p.sep_num,
+            p.sep_den,
+            p.low_n_num,
+            p.low_n_den,
+            p.refuse_mixed
+        );
+        Sha256::digest(text.as_bytes()).into()
+    } else {
+        [0u8; 32]
+    };
     let mut out = Vec::new();
     for (snap, mut accs) in by_snapshot {
         accs.sort_unstable();

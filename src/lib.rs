@@ -10,6 +10,7 @@
 //! does not yet depend on ska.rust (milestone 1, ticket 7 compares with it).
 
 pub mod bracket;
+pub mod cluster;
 pub mod cover;
 pub mod cover_bundle;
 pub mod distance;

@@ -304,6 +304,55 @@ enum CoverCommand {
         #[arg(short, long)]
         output: PathBuf,
     },
+    /// Name every genome of a table by single-linkage clusters and write the alias log.
+    ///
+    /// Recommended design (record 0022, draft): the table is built with the ladder
+    /// 250 only (region); at each named level t the clusters are the components of
+    /// d at most t over the registered genomes, named by the earliest member in
+    /// table order. A genome refused at registration is not a member and never
+    /// bridges. When two clusters join, the later name becomes an alias of the
+    /// earlier one and a row is appended to the log. A name never excludes a case.
+    Names {
+        /// Table file (`cast cover build`).
+        #[arg(long)]
+        table: PathBuf,
+        /// Distance matrix.
+        #[arg(long)]
+        matrix: PathBuf,
+        /// Named levels, coarse to fine, comma separated.
+        #[arg(long, default_value = "50,25,10,5")]
+        levels: String,
+        /// Output alias log.
+        #[arg(long)]
+        log: PathBuf,
+        /// Output names table (accession, region, one column per level).
+        #[arg(short, long)]
+        output: PathBuf,
+    },
+    /// Resolve old cluster names through an alias log, forward.
+    Resolve {
+        /// Alias log from `cast cover names`.
+        #[arg(long)]
+        log: PathBuf,
+        /// The level, in SNPs.
+        #[arg(long)]
+        level: u32,
+        /// Names to resolve.
+        #[arg(required = true, num_args = 1..)]
+        names: Vec<String>,
+    },
+    /// The chain head over a table and its alias log.
+    ///
+    /// Two labs with the same head have the same table and the same log. The log
+    /// must name the table's id; a log of another table is refused.
+    Head {
+        /// Table file.
+        #[arg(long)]
+        table: PathBuf,
+        /// Alias log.
+        #[arg(long)]
+        log: PathBuf,
+    },
     /// Compare two addresses in written or spoken form, level by level.
     ///
     /// Prints one line per level: same-cell, contained or apart. Contained is a
@@ -1513,6 +1562,102 @@ fn run_cover(c: CoverCommand, out: &mut impl Write) -> Result<()> {
                     Err(r) => writeln!(out, "registration\trefused\t{r:?}")?,
                 }
             }
+        }
+        CoverCommand::Names {
+            table,
+            matrix,
+            levels,
+            log,
+            output,
+        } => {
+            use cast::cluster;
+            let (t, spec) = read_cover_table(&table)?;
+            let lv: Vec<u32> = levels
+                .split(',')
+                .map(|x| x.trim().parse::<u32>())
+                .collect::<Result<_, _>>()
+                .context("--levels must be whole numbers separated by commas")?;
+            anyhow::ensure!(
+                !lv.is_empty() && lv.windows(2).all(|w| w[0] > w[1]),
+                "--levels must be strictly decreasing"
+            );
+            let (names, mat) = cover::read_matrix(
+                &std::fs::read_to_string(&matrix)
+                    .with_context(|| format!("reading {}", matrix.display()))?,
+            )?;
+            let at: std::collections::BTreeMap<&str, usize> = names
+                .iter()
+                .enumerate()
+                .map(|(i, a)| (a.as_str(), i))
+                .collect();
+            for a in &t.accessions {
+                anyhow::ensure!(
+                    at.contains_key(a.as_str()),
+                    "genome {a} is not in the matrix"
+                );
+            }
+            let n = cluster::cluster_table(&t, &lv, |a, b| mat[at[a]][at[b]]);
+            let id = cover::table_id(&t, &spec);
+            std::fs::write(&log, cluster::log_text(&n.log, &spec, &id))
+                .with_context(|| format!("writing {}", log.display()))?;
+            let mut s = format!(
+                "#cast_cover_names\t1\nspec_version\t{spec}\ntable_id\t{id}\nhead\t{}\nlevels\t{}\n",
+                cluster::head(&id, &n.log),
+                levels
+            );
+            s.push_str("accession\tregion");
+            for l in &lv {
+                s.push_str(&format!("\tt{l}"));
+            }
+            s.push('\n');
+            for (g, a) in t.accessions.iter().enumerate() {
+                if t.meta[g].refused.is_some() {
+                    continue;
+                }
+                s.push_str(a);
+                s.push('\t');
+                match t.primary.first().and_then(|p| p[g]) {
+                    Some(x) => s.push_str(&t.accessions[x]),
+                    None => s.push('-'),
+                }
+                for li in 0..lv.len() {
+                    s.push('\t');
+                    s.push_str(n.name_of(li, a).unwrap_or("-"));
+                }
+                s.push('\n');
+            }
+            std::fs::write(&output, s).with_context(|| format!("writing {}", output.display()))?;
+            writeln!(out, "table_id\t{id}")?;
+            writeln!(out, "head\t{}", cluster::head(&id, &n.log))?;
+            writeln!(out, "alias_rows\t{}", n.log.len())?;
+            for (li, l) in lv.iter().enumerate() {
+                writeln!(out, "clusters_t{l}\t{}", n.cluster_count(li))?;
+            }
+        }
+        CoverCommand::Resolve { log, level, names } => {
+            let (rows, _, _) = cast::cluster::read_log_text(
+                &std::fs::read_to_string(&log)
+                    .with_context(|| format!("reading {}", log.display()))?,
+            )?;
+            for n in &names {
+                writeln!(out, "{n}\t{}", cast::cluster::resolve(&rows, level, n))?;
+            }
+        }
+        CoverCommand::Head { table, log } => {
+            let (t, spec) = read_cover_table(&table)?;
+            let (rows, lspec, tid) = cast::cluster::read_log_text(
+                &std::fs::read_to_string(&log)
+                    .with_context(|| format!("reading {}", log.display()))?,
+            )?;
+            let id = cover::table_id(&t, &spec);
+            anyhow::ensure!(
+                tid == id && lspec == spec,
+                "the log is for table {tid} ({lspec}), not for {id} ({spec})"
+            );
+            cast::cluster::check_log(&t, &rows)?;
+            writeln!(out, "table_id\t{id}")?;
+            writeln!(out, "alias_rows\t{}", rows.len())?;
+            writeln!(out, "head\t{}", cast::cluster::head(&id, &rows))?;
         }
         CoverCommand::Id { table } => {
             let (t, spec) = read_cover_table(&table)?;

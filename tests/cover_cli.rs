@@ -403,3 +403,112 @@ fn a_replaced_assembly_changes_the_id_and_verify_names_the_snapshot() {
     assert!(v.contains("result\tdiffer"), "{v}");
     assert!(v.contains("first_differing_snapshot_index\t1"), "{v}");
 }
+
+#[test]
+fn names_resolve_and_head_commands_on_the_real_klebsiella_set() {
+    let d = work("names");
+    let g = genomes(&d);
+    // the recommended design pins the t250 table only
+    let t = d.join("t.tsv");
+    cast(&[
+        "cover",
+        "build",
+        "--matrix",
+        s(&matrix()),
+        "--genomes",
+        s(&g),
+        "--species",
+        "KPN",
+        "--median-n",
+        "4000000",
+        "--ladder",
+        "250",
+        "-o",
+        s(&t),
+    ])
+    .unwrap();
+    let (log, names) = (d.join("log.tsv"), d.join("names.tsv"));
+    let run = |log: &Path, names: &Path| {
+        cast(&[
+            "cover",
+            "names",
+            "--table",
+            s(&t),
+            "--matrix",
+            s(&matrix()),
+            "--log",
+            s(log),
+            "--output",
+            s(names),
+        ])
+        .unwrap()
+    };
+    let o = run(&log, &names);
+    assert!(o.contains("clusters_t5\t"), "{o}");
+    let (log2, names2) = (d.join("log2.tsv"), d.join("names2.tsv"));
+    run(&log2, &names2);
+    assert_eq!(fs::read(&log).unwrap(), fs::read(&log2).unwrap());
+    assert_eq!(fs::read(&names).unwrap(), fs::read(&names2).unwrap());
+    let nt = fs::read_to_string(&names).unwrap();
+    assert!(nt.starts_with("#cast_cover_names\t1\n"));
+    assert!(nt.contains("accession\tregion\tt50\tt25\tt10\tt5\n"));
+    // the two refused genomes (low n, mixed) are not named
+    assert_eq!(nt.lines().filter(|l| l.starts_with("GCA_")).count(), 37);
+    // head: same as the one printed, and a log of another table is refused
+    let h = cast(&["cover", "head", "--table", s(&t), "--log", s(&log)]).unwrap();
+    let head_line = o.lines().find(|l| l.starts_with("head\t")).unwrap();
+    assert!(h.contains(head_line), "{h}");
+    let other = d.join("other.tsv");
+    cast(&[
+        "cover",
+        "build",
+        "--matrix",
+        s(&matrix()),
+        "--genomes",
+        s(&g),
+        "--species",
+        "KPN",
+        "--median-n",
+        "4000000",
+        "-o",
+        s(&other),
+    ])
+    .unwrap();
+    let e = cast(&["cover", "head", "--table", s(&other), "--log", s(&log)]).unwrap_err();
+    assert!(e.contains("the log is for table"), "{e}");
+    // resolve: a name that is not an alias resolves to itself; an aliased one moves forward
+    let text = fs::read_to_string(&log).unwrap();
+    let row = text
+        .lines()
+        .skip_while(|l| !l.starts_with("level\t"))
+        .nth(1);
+    if let Some(row) = row {
+        let f: Vec<&str> = row.split('\t').collect();
+        let r = cast(&["cover", "resolve", "--log", s(&log), "--level", f[0], f[1]]).unwrap();
+        assert!(r.starts_with(&format!("{}\t", f[1])), "{r}");
+        assert!(!r.trim().ends_with(&format!("\t{}", f[1])), "{r}");
+    }
+    let r = cast(&[
+        "cover",
+        "resolve",
+        "--log",
+        s(&log),
+        "--level",
+        "5",
+        "GCA_nobody",
+    ])
+    .unwrap();
+    assert_eq!(r.trim(), "GCA_nobody\tGCA_nobody");
+    // an edited log is refused
+    fs::write(d.join("bad.tsv"), text.replacen("rows\t", "rows\t9", 1)).unwrap();
+    assert!(cast(&[
+        "cover",
+        "resolve",
+        "--log",
+        s(&d.join("bad.tsv")),
+        "--level",
+        "5",
+        "x"
+    ])
+    .is_err());
+}

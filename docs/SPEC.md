@@ -737,7 +737,7 @@ at least:
   (`tests/cover_props.rs`); table order, refusal, provisional queries, append merges and
   the table file (`tests/cover_rules.rs`, `tests/cover_cli.rs`); and the counts of
   unlinked close pairs measured on real filtered d, pinned as measured and not as a
-  proof (`tests/cover_real.rs`); and the table id chain (with profile hashes), verify and tail rebuild with golden files including a fault case and a replaced assembly (`tests/cover_chain.rs`); release bundles, made and checked from real profiles and broken six ways (`tests/cover_bundle.rs`, record 0021 draft);
+  proof (`tests/cover_real.rs`); and the table id chain (with profile hashes), verify and tail rebuild with golden files including a fault case and a replaced assembly (`tests/cover_chain.rs`); single-linkage cluster names, the alias log and the chain head over table and log, checked on real matrices (`tests/cluster_names.rs`, record 0022 draft); release bundles, made and checked from real profiles and broken six ways (`tests/cover_bundle.rs`, record 0021 draft);
 
 This suite is the real deliverable of the spec. Without it, two implementations will
 diverge silently and the whole premise fails.

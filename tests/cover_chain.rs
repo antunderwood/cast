@@ -395,3 +395,47 @@ fn a_version_1_table_file_is_still_read_and_written_unchanged() {
     let t2 = build(&names, &m, genomes(&names, snap5));
     assert!(t.merge_append(&t2).is_err());
 }
+
+#[test]
+fn the_rules_of_the_table_are_in_the_id() {
+    let (names, m) = matrix();
+    let at: std::collections::BTreeMap<&str, usize> = names
+        .iter()
+        .enumerate()
+        .map(|(i, a)| (a.as_str(), i))
+        .collect();
+    let mk = |p: &Params| {
+        build_ordered(
+            "KPN",
+            genomes(&names, snap5),
+            MEDIAN,
+            |a, b| m[at[a]][at[b]],
+            p,
+        )
+        .unwrap()
+    };
+    let base = mk(&Params::default());
+    let id = table_id(&base, SPEC);
+    for p in [
+        Params {
+            delta: 2,
+            ..Params::default()
+        },
+        Params {
+            levels: vec![250],
+            ..Params::default()
+        },
+        Params {
+            refuse_mixed: false,
+            ..Params::default()
+        },
+        Params {
+            low_n_den: 3,
+            ..Params::default()
+        },
+    ] {
+        assert_ne!(id, table_id(&mk(&p), SPEC), "{p:?}");
+    }
+    // the same rules give the same id
+    assert_eq!(id, table_id(&mk(&Params::default()), SPEC));
+}
