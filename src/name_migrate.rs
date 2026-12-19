@@ -543,6 +543,9 @@ pub fn migrate(
             ids,
             earlier: Vec::new(),
             entries,
+            // The guard (record 0018 draft) is not re-applied by a migration: a
+            // stated limit, see the record.
+            min_n_median: None,
         },
         &flagged,
         &rule,

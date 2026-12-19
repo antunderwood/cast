@@ -1,0 +1,12 @@
+#cast_min_n	1
+# Minimum shared-site guard constants (record 0018 draft). A result is flagged when n * 2 < median_n.
+# A species with no row, or with median_n unset, has no guard. Values are fixed by spec_version.
+spec_version	species_code	median_n	panel_genomes	panel_date	panel	command	note
+cast:1-dev.1	SAL	3236389	23	2026-12-19	Salmonella enterica, RefSeq complete genomes, latest refseq (esearch 2026-12-19, 2219 found, 23 spaced evenly over sorted UIDs)	cast profile each panel genome, then cast dist --recomb-filter off over all pairs; median of n (manuscript/rust/panel/fetch.sh, panel.tsv)	proposed code; median n over panel pairs; 0 of all panel pairs fall below half the median; complete genomes, so a draft assembly has lower n
+cast:1-dev.1	KPN	4094532	24	2026-12-19	Klebsiella pneumoniae, RefSeq complete genomes, latest refseq (esearch 2026-12-19, 3945 found, 24 spaced evenly over sorted UIDs)	cast profile each panel genome, then cast dist --recomb-filter off over all pairs; median of n (manuscript/rust/panel/fetch.sh, panel.tsv)	proposed code; median n over panel pairs; 0 of all panel pairs fall below half the median; complete genomes, so a draft assembly has lower n
+cast:1-dev.1	MTB	4239335	24	2026-12-19	Mycobacterium tuberculosis, RefSeq complete genomes, latest refseq (esearch 2026-12-19, 573 found, 24 spaced evenly over sorted UIDs)	cast profile each panel genome, then cast dist --recomb-filter off over all pairs; median of n (manuscript/rust/panel/fetch.sh, panel.tsv)	proposed code; median n over panel pairs; 0 of all panel pairs fall below half the median; complete genomes, so a draft assembly has lower n
+cast:1-dev.1	SPN	1477196	24	2026-12-19	Streptococcus pneumoniae, RefSeq complete genomes, latest refseq (esearch 2026-12-19, 296 found, 24 spaced evenly over sorted UIDs)	cast profile each panel genome, then cast dist --recomb-filter off over all pairs; median of n (manuscript/rust/panel/fetch.sh, panel.tsv)	proposed code; median n over panel pairs; 0 of all panel pairs fall below half the median; complete genomes, so a draft assembly has lower n
+cast:1-dev.1	ECO	unset	0	NA	NA	NA	no panel run yet
+cast:1-dev.1	CJE	unset	0	NA	NA	NA	no panel run yet
+cast:1-dev.1	SAU	unset	0	NA	NA	NA	no panel run yet
+cast:1-dev.1	LMO	unset	0	NA	NA	NA	no panel run yet

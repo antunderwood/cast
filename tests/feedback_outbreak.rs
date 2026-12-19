@@ -809,6 +809,45 @@ fn mixed_private_isolate_never_bridges() {
     assert!(body(&joins).contains(&want), "{joins}");
 }
 
+/// A private isolate with the flag `low-n` (record 0018 draft) never bridges two
+/// clusters, like a `mixed` one: its record is the `mixed` record with the other
+/// flag word, and the merged view is the same.
+#[test]
+fn low_n_private_isolate_never_bridges() {
+    let (table, records, _) = name_build("lown_m4_table", &without_m(), &[]);
+    let d = tmp("lown_assign");
+    let prof = d.join("PRIV_MIX.castp");
+    fs::copy(mixed_profiles().join("TEST_M.1.castp"), &prof).unwrap();
+    let reports = mixed_dir().join("mask_reports");
+    let counter = d.join("flagged.counter");
+    fs::write(&counter, "1\n").unwrap();
+    let out = d.join("flagged.jsonl");
+    let mut args = vec!["name", "assign", "--table", s(&table)];
+    args.extend(["--founders", s(mixed_profiles()), "--records", s(&records)]);
+    args.extend(["--lab", "LABX", "--counter", s(&counter), "-o", s(&out)]);
+    args.extend(["--mask-reports", s(&reports), s(&prof)]);
+    ok(&args);
+    let mixed_text = fs::read_to_string(&out).unwrap();
+    assert!(mixed_text.contains("\"flags\":[\"mixed\"]"));
+    let low = d.join("lown.jsonl");
+    fs::write(
+        &low,
+        mixed_text.replace("\"flags\":[\"mixed\"]", "\"flags\":[\"low-n\"]"),
+    )
+    .unwrap();
+    let (view0, _, joins0) = name_merged("lown_assign_m4", &table, &[&records]);
+    let (view, _, joins) = name_merged("lown_assign_flagged", &table, &[&records, &low]);
+    assert_eq!(view, view0);
+    let rows = body(&joins);
+    for t in [250, 100, 50, 25, 10, 5] {
+        assert!(
+            rows.contains(&format!("{t}\t{NOT_JOINED}").as_str()),
+            "{t}:\n{joins}"
+        );
+    }
+    assert_eq!(rows.len(), body(&joins0).len() + 8);
+}
+
 /// Mask reports that cannot be read are refused before any distance: another
 /// spec version, a flag word other than `mixed`, a file that is not a mask
 /// report. A missing folder is refused; a genome with no report has no flag.
