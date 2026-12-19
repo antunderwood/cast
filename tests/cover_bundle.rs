@@ -302,3 +302,81 @@ fn bundle_command_and_comparing_two_bundles_names_the_snapshot_of_a_replaced_ass
     // one table file alone is not a comparison
     assert!(cast(&["cover", "verify", s(&fa)]).is_err());
 }
+
+/// The alias log travels in the bundle (record 0022, draft): pinned by the manifest, read
+/// against the table, one head for table and log; each kind of damage is seen.
+#[test]
+fn the_alias_log_is_in_the_bundle_and_every_damage_to_it_is_seen() {
+    let d = work("log");
+    let pdir = d.join("profiles_in");
+    let (accs, hashes) = make_profiles(&pdir, false);
+    let t = table(&accs, &hashes);
+    let ttext = table_text(&t, SPEC);
+    let id = table_id(&t, SPEC);
+    let al = |level: u32, old: &str, new: &str| cast::cluster::Alias {
+        level,
+        old: old.into(),
+        new: new.into(),
+        date: "2026-01-01".into(),
+        bridge: accs[5].clone(),
+    };
+    let log = vec![al(25, &accs[3], &accs[1]), al(25, &accs[1], &accs[0])];
+    let ltext = cast::cluster::log_text(&log, SPEC, &id);
+    let make = |name: &str, l: Option<&str>| {
+        let out = d.join(name);
+        make_bundle_with_log(&ttext, l, &pdir, &out).map(|_| out)
+    };
+    // a good bundle carries the head over table and log, and the CLI says so
+    let out = make("good", Some(&ltext)).unwrap();
+    let r = verify_bundle(&out).unwrap();
+    assert!(r.ok(), "{:?}", r.problems);
+    assert_eq!(r.log_rows, Some(2));
+    assert_eq!(
+        r.head.as_deref(),
+        Some(cast::cluster::head(&id, &log).as_str())
+    );
+    let o = cast(&["cover", "verify", s(&out)]).unwrap();
+    assert!(
+        o.contains("log_rows\t2") && o.contains("bundle_result\tok"),
+        "{o}"
+    );
+    // no log: still fine, no head
+    let r0 = verify_bundle(&make("nolog", None).unwrap()).unwrap();
+    assert!(r0.ok() && r0.head.is_none() && r0.log_rows.is_none());
+    // a log of another table, or one whose names are in the wrong order, is not bundled
+    let other = cast::cluster::log_text(&log, SPEC, &"0".repeat(64));
+    assert!(make("other", Some(&other)).is_err());
+    let wrong = cast::cluster::log_text(&[al(25, &accs[0], &accs[1])], SPEC, &id);
+    assert!(make("wrong", Some(&wrong)).is_err());
+    // damage after the fact
+    let bad = |name: &str, edit: &dyn Fn(&Path)| {
+        let out = make(name, Some(&ltext)).unwrap();
+        edit(&out);
+        let r = verify_bundle(&out).unwrap();
+        assert!(!r.ok(), "{name} was not seen");
+        assert!(cast(&["cover", "verify", s(&out)]).is_err(), "{name}");
+    };
+    bad("edit_row", &|o| {
+        let p = o.join("log.tsv");
+        let t = fs::read_to_string(&p)
+            .unwrap()
+            .replace("2026-01-01", "2026-02-02");
+        fs::write(p, t).unwrap();
+    });
+    bad("drop_row", &|o| {
+        let p = o.join("log.tsv");
+        let t = fs::read_to_string(&p).unwrap();
+        let k = t.trim_end().rfind('\n').unwrap();
+        fs::write(p, &t[..=k]).unwrap();
+    });
+    bad("remove_log", &|o| {
+        fs::remove_file(o.join("log.tsv")).unwrap()
+    });
+    bad("swap_log", &|o| {
+        fs::write(o.join("log.tsv"), &other).unwrap();
+    });
+    // a log slipped into a bundle that never named one
+    let out = make("slipped", None).unwrap();
+    fs::write(out.join("log.tsv"), &ltext).unwrap();
+    assert!(!verify_bundle(&out).unwrap().ok());
+}

@@ -275,6 +275,9 @@ enum CoverCommand {
         /// Directory of profile files named <accession>.castp.
         #[arg(long)]
         profiles: PathBuf,
+        /// Alias log of the cluster names (cast cover names), added to the bundle.
+        #[arg(long)]
+        log: Option<PathBuf>,
         /// Output bundle directory.
         #[arg(short, long)]
         output: PathBuf,
@@ -1673,6 +1676,10 @@ fn run_cover(c: CoverCommand, out: &mut impl Write) -> Result<()> {
                 if p.is_dir() {
                     let r = cast::cover_bundle::verify_bundle(p)?;
                     writeln!(out, "bundle\t{}", p.display())?;
+                    if let (Some(h), Some(n)) = (&r.head, r.log_rows) {
+                        writeln!(out, "log_rows\t{n}")?;
+                        writeln!(out, "head\t{h}")?;
+                    }
                     writeln!(out, "founders\t{}", r.founders)?;
                     writeln!(out, "profiles_checked\t{}", r.profiles_checked)?;
                     writeln!(
@@ -1734,11 +1741,24 @@ fn run_cover(c: CoverCommand, out: &mut impl Write) -> Result<()> {
         CoverCommand::Bundle {
             table,
             profiles,
+            log,
             output,
         } => {
             let text = std::fs::read_to_string(&table)
                 .with_context(|| format!("reading {}", table.display()))?;
-            let n = cast::cover_bundle::make_bundle(&text, &profiles, &output)?;
+            let ltext = match &log {
+                Some(l) => Some(
+                    std::fs::read_to_string(l)
+                        .with_context(|| format!("reading {}", l.display()))?,
+                ),
+                None => None,
+            };
+            let n = cast::cover_bundle::make_bundle_with_log(
+                &text,
+                ltext.as_deref(),
+                &profiles,
+                &output,
+            )?;
             let r = cast::cover_bundle::verify_bundle(&output)?;
             anyhow::ensure!(
                 r.ok(),
@@ -1747,6 +1767,10 @@ fn run_cover(c: CoverCommand, out: &mut impl Write) -> Result<()> {
             );
             writeln!(out, "table_id\t{}", r.table_id)?;
             writeln!(out, "founder_profiles\t{n}")?;
+            if let (Some(h), Some(r)) = (&r.head, r.log_rows) {
+                writeln!(out, "log_rows\t{r}")?;
+                writeln!(out, "head\t{h}")?;
+            }
         }
         CoverCommand::Rebuild {
             table,

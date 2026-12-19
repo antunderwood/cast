@@ -36,4 +36,4 @@ Commands: `cast cover names` (names table and log), `cast cover resolve`, `cast 
 - Order is pinned by the table; a lab on another head gets other regions and other earliest-key choices until it appends. The chain detects it.
 - Re-sequencing renames fine names under every rule (synthesis section 2.7); a repeat is a new entry linked to the original.
 - M2 has not been pre-registered or run as one object (synthesis section 9 item 2). Provisional-key edge cases (several isolates depositing at once, a deposit into an older snapshot) are only partly covered.
-- The release bundle of 0021 does not yet include the log. `name build` and `name assign` of the leader rule are untouched.
+- The release bundle of 0021 carries the log (optional `log.tsv`; manifest pins `log_sha256`, `log_rows` and the head; `cast cover bundle --log`, checked by `cast cover verify`). Integrity only, as before. `name build` and `name assign` of the leader rule are untouched.

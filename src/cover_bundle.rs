@@ -8,6 +8,7 @@
 //! manifest.tsv            #cast_cover_bundle<TAB>1, header lines, one row per founder
 //! table.tsv               the founder table file (cast cover build)
 //! profiles/<acc>.castp    the profile of each founder
+//! log.tsv                 optional, the alias log of the cluster names (record 0022, draft)
 //! manifest.sig            optional, reserved: a detached signature over manifest.tsv
 //! ```
 //!
@@ -68,6 +69,19 @@ pub fn make_bundle(
     profiles_dir: &Path,
     out: &Path,
 ) -> Result<usize, BundleError> {
+    make_bundle_with_log(table_text, None, profiles_dir, out)
+}
+
+/// As `make_bundle`, with the alias log (the text of its file) when there is one. The log
+/// must be a valid log of this very table (its table id, its order, its head) or no bundle
+/// is made; the manifest then pins the log's file hash, row count and head, which also
+/// covers the table, so the bundle carries one head for table and log.
+pub fn make_bundle_with_log(
+    table_text: &str,
+    log_text: Option<&str>,
+    profiles_dir: &Path,
+    out: &Path,
+) -> Result<usize, BundleError> {
     let (t, spec) = read_table_text(table_text).map_err(|e| BundleError::Bad(e.to_string()))?;
     if out.exists() {
         return Err(BundleError::Bad(format!(
@@ -75,6 +89,10 @@ pub fn make_bundle(
             out.display()
         )));
     }
+    let log_info = match log_text {
+        Some(lt) => Some((lt, check_log_text(&t, &spec, lt)?)),
+        None => None,
+    };
     let mut rows = Vec::new();
     for acc in founder_accessions(&t) {
         let g = t.accessions.iter().position(|a| a == acc).expect("founder");
@@ -100,6 +118,9 @@ pub fn make_bundle(
         fs::copy(src, &dst).map_err(io(&dst))?;
     }
     fs::write(out.join("table.tsv"), table_text).map_err(io(out))?;
+    if let Some((lt, _)) = &log_info {
+        fs::write(out.join("log.tsv"), lt).map_err(io(out))?;
+    }
     let mut m = format!("{MANIFEST_MAGIC}\n");
     let mut line = |k: &str, v: &str| m.push_str(&format!("{k}\t{v}\n"));
     line("spec_version", &spec);
@@ -108,12 +129,32 @@ pub fn make_bundle(
     line("chain_version", &t.chain_version.to_string());
     line("table_id", &crate::cover::table_id(&t, &spec));
     line("table_sha256", &hex(&Sha256::digest(table_text.as_bytes())));
+    if let Some((lt, (n, head))) = &log_info {
+        line("log_sha256", &hex(&Sha256::digest(lt.as_bytes())));
+        line("log_rows", &n.to_string());
+        line("head", head);
+    }
     m.push_str("accession\tprofile_hash\tfile\n");
     for (acc, h, _) in &rows {
         m.push_str(&format!("{acc}\t{h}\tprofiles/{acc}.castp\n"));
     }
     fs::write(out.join("manifest.tsv"), m).map_err(io(out))?;
     Ok(rows.len())
+}
+
+/// Read a log against its table: same table id and spec version, rows in the table's order.
+/// Returns the row count and the head over table and log.
+fn check_log_text(t: &Table, spec: &str, lt: &str) -> Result<(usize, String), BundleError> {
+    let e = |x: crate::cluster::ClusterError| BundleError::Bad(format!("log: {x}"));
+    let (rows, lspec, ltid) = crate::cluster::read_log_text(lt).map_err(e)?;
+    let id = crate::cover::table_id(t, spec);
+    if ltid != id || lspec != spec {
+        return Err(BundleError::Bad(
+            "log: it extends another table or spec version than the bundle's table".into(),
+        ));
+    }
+    crate::cluster::check_log(t, &rows).map_err(e)?;
+    Ok((rows.len(), crate::cluster::head(&id, &rows)))
 }
 
 /// What the signature file says. Nothing is verified.
@@ -131,6 +172,9 @@ pub struct Report {
     pub spec_version: String,
     pub founders: usize,
     pub profiles_checked: usize,
+    /// The head over table and log, when the bundle carries a log.
+    pub head: Option<String>,
+    pub log_rows: Option<usize>,
     pub signature: Signature,
     /// Everything that is wrong, in a stable order. Empty means the parts agree.
     pub problems: Vec<String>,
@@ -192,6 +236,8 @@ pub fn verify_bundle(dir: &Path) -> Result<Report, BundleError> {
                 spec_version: get("spec_version")?,
                 founders: rows.len(),
                 profiles_checked: 0,
+                head: None,
+                log_rows: None,
                 signature: sig(dir),
                 problems,
             });
@@ -210,6 +256,37 @@ pub fn verify_bundle(dir: &Path) -> Result<Report, BundleError> {
                 "manifest {k} {:?} differs from the table {v:?}",
                 get(k)?
             ));
+        }
+    }
+
+    // the log
+    let (mut head, mut log_rows) = (None, None);
+    match fs::read_to_string(dir.join("log.tsv")) {
+        Ok(lt) => match kv.get("log_sha256") {
+            None => problems.push("log.tsv is in the bundle but not in the manifest".into()),
+            Some(want) => {
+                if &hex(&Sha256::digest(lt.as_bytes())) != want {
+                    problems.push("log.tsv does not match log_sha256 of the manifest".into());
+                }
+                match check_log_text(&t, &spec, &lt) {
+                    Ok((n, h)) => {
+                        if kv.get("log_rows").map(String::as_str) != Some(&n.to_string()) {
+                            problems.push(format!("manifest log_rows differs from the log's {n}"));
+                        }
+                        if kv.get("head").map(String::as_str) != Some(h.as_str()) {
+                            problems.push(format!("manifest head differs from the log's head {h}"));
+                        }
+                        head = Some(h);
+                        log_rows = Some(n);
+                    }
+                    Err(e) => problems.push(e.to_string()),
+                }
+            }
+        },
+        Err(_) => {
+            if kv.contains_key("log_sha256") {
+                problems.push("the manifest names a log but log.tsv is missing".into());
+            }
         }
     }
 
@@ -269,6 +346,8 @@ pub fn verify_bundle(dir: &Path) -> Result<Report, BundleError> {
         spec_version: spec,
         founders: founders.len(),
         profiles_checked: checked,
+        head,
+        log_rows,
         signature: sig(dir),
         problems,
     })
