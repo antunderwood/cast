@@ -734,8 +734,10 @@ at least:
 
 - cover addresses (record 0020, draft): no false split, bounded width, stable registered
   addresses, convergence, merge-only aliases and the Python golden cross-check
-  (`tests/cover_props.rs`); table order, refusal, provisional queries and append merges
-  (`tests/cover_rules.rs`);
+  (`tests/cover_props.rs`); table order, refusal, provisional queries, append merges and
+  the table file (`tests/cover_rules.rs`, `tests/cover_cli.rs`); and the counts of
+  unlinked close pairs measured on real filtered d, pinned as measured and not as a
+  proof (`tests/cover_real.rs`);
 
 This suite is the real deliverable of the spec. Without it, two implementations will
 diverge silently and the whole premise fails.

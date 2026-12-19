@@ -35,11 +35,25 @@ pub const LADDER: [u32; 7] = [250, 100, 50, 25, 10, 5, 2];
 /// The margin of the ball radius. `delta = 2` failed its pre-registered validation.
 pub const DELTA: u32 = 1;
 
-/// Parameters of the rule. They are part of the specification version.
+/// The order rule of a table. One rule is defined; a table file naming another is refused.
+pub const ORDER: &str = "snapshot,public_date,accession";
+
+/// Parameters of the rule. They are the parameters of a table version: a change to any of
+/// them is a new table version (and, when it changes `d` or the labels, a new spec version).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Params {
+    /// The ladder of thresholds, coarse to fine.
     pub levels: Vec<u32>,
+    /// The ball margin. `delta = 2` failed its pre-registered validation.
     pub delta: u32,
+    /// Founder separation `s = t * sep_num / sep_den` (integer division): 1/2.
+    pub sep_num: u32,
+    pub sep_den: u32,
+    /// A registration is refused when `n * low_n_den < median * low_n_num`: 1/2.
+    pub low_n_num: u64,
+    pub low_n_den: u64,
+    /// A registration is refused when the mixture flag of record 0017 is set.
+    pub refuse_mixed: bool,
 }
 
 impl Default for Params {
@@ -47,18 +61,37 @@ impl Default for Params {
         Params {
             levels: LADDER.to_vec(),
             delta: DELTA,
+            sep_num: 1,
+            sep_den: 2,
+            low_n_num: minn::FRACTION_NUMERATOR,
+            low_n_den: minn::FRACTION_DENOMINATOR,
+            refuse_mixed: true,
         }
     }
 }
 
 impl Params {
-    /// Founder separation at level index `li`: `floor(t / 2)`.
+    /// Founder separation at level index `li`: `floor(t / 2)` by default.
     pub fn sep(&self, li: usize) -> u32 {
-        self.levels[li] / 2
+        self.levels[li] * self.sep_num / self.sep_den
     }
     /// Ball radius at level index `li`: `s + t + delta`.
     pub fn radius(&self, li: usize) -> u32 {
         self.sep(li) + self.levels[li] + self.delta
+    }
+    /// Decide whether a genome may be registered (found cells, hold an immutable
+    /// address). A refused genome may still be queried: its address is then provisional.
+    pub fn registration(&self, n: u64, median_n: u64, mixed: bool) -> Result<(), Refusal> {
+        if mixed && self.refuse_mixed {
+            return Err(Refusal::Mixed);
+        }
+        if (n as u128) * (self.low_n_den as u128) < (median_n as u128) * (self.low_n_num as u128) {
+            return Err(Refusal::LowN {
+                n,
+                median: median_n,
+            });
+        }
+        Ok(())
     }
 }
 
@@ -88,6 +121,10 @@ pub enum CoverError {
     DuplicateAccession(String),
     #[error("tables of different parameters cannot be merged")]
     ParamsDiffer,
+    #[error("tables of different species cannot be merged: {0:?} and {1:?}")]
+    SpeciesDiffer(String, String),
+    #[error("cover table file: {0}")]
+    File(String),
     #[error("address text: {0}")]
     Text(String),
 }
@@ -99,21 +136,27 @@ pub enum Refusal {
     LowN { n: u64, median: u64 },
     /// The mixture flag of record 0017 is set; the n guard cannot see mixtures.
     Mixed,
+    /// Refused by the caller, who gave no reason (`build_table` with an eligibility mask).
+    Unspecified,
 }
 
-/// Decide whether a genome may be registered (found cells, hold an immutable address).
-/// A refused genome may still be queried: its address is then provisional.
-pub fn registration(n: u64, median_n: u64, mixed: bool) -> Result<(), Refusal> {
-    if mixed {
-        return Err(Refusal::Mixed);
+/// What a table records about one genome besides its accession.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Meta {
+    pub snapshot: u32,
+    pub public_date: String,
+    /// `None`: registered. `Some`: refused, so it founds nothing and has no primary.
+    pub refused: Option<Refusal>,
+}
+
+impl Default for Meta {
+    fn default() -> Self {
+        Meta {
+            snapshot: 1,
+            public_date: "0000-00-00".into(),
+            refused: None,
+        }
     }
-    if minn::is_low_n(n, median_n) {
-        return Err(Refusal::LowN {
-            n,
-            median: median_n,
-        });
-    }
-    Ok(())
 }
 
 /// The founder table of one specification version and one snapshot. Genomes are the
@@ -122,9 +165,13 @@ pub fn registration(n: u64, median_n: u64, mixed: bool) -> Result<(), Refusal> {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Table {
     pub params: Params,
+    /// The species code the table is for (empty when not set).
+    pub species: String,
     /// The table version: 1 for a table built from a snapshot, +1 per merge.
     pub version: u32,
     pub accessions: Vec<String>,
+    /// One entry per genome: where it came from and whether it was registered.
+    pub meta: Vec<Meta>,
     /// `founders[li]`: founder positions in ordinal order. Increasing in a table built
     /// from a snapshot; in a merged table, founders of the appended table follow.
     pub founders: Vec<Vec<usize>>,
@@ -164,10 +211,19 @@ pub fn build_table<F: Fn(usize, usize) -> u32>(
         founders.push(f);
         primary.push(p);
     }
+    let meta = eligible
+        .iter()
+        .map(|&ok| Meta {
+            refused: (!ok).then_some(Refusal::Unspecified),
+            ..Meta::default()
+        })
+        .collect();
     Table {
         params: params.clone(),
+        species: String::new(),
         version: 1,
         accessions,
+        meta,
         founders,
         primary,
     }
@@ -201,23 +257,29 @@ impl Table {
         if self.params != other.params {
             return Err(CoverError::ParamsDiffer);
         }
+        if self.species != other.species {
+            return Err(CoverError::SpeciesDiffer(
+                self.species.clone(),
+                other.species.clone(),
+            ));
+        }
         let mut accessions = self.accessions.clone();
+        let mut meta = self.meta.clone();
         let mut pos: BTreeMap<String, usize> = accessions
             .iter()
             .enumerate()
             .map(|(i, a)| (a.clone(), i))
             .collect();
         // position in `other` -> position in the merged table
-        let map: Vec<usize> = other
-            .accessions
-            .iter()
-            .map(|a| {
-                *pos.entry(a.clone()).or_insert_with(|| {
-                    accessions.push(a.clone());
-                    accessions.len() - 1
-                })
-            })
-            .collect();
+        let mut map: Vec<usize> = Vec::with_capacity(other.accessions.len());
+        for (i, a) in other.accessions.iter().enumerate() {
+            let at = *pos.entry(a.clone()).or_insert_with(|| {
+                accessions.push(a.clone());
+                meta.push(other.meta[i].clone());
+                accessions.len() - 1
+            });
+            map.push(at);
+        }
         let levels = self.params.levels.len();
         let mut founders = self.founders.clone();
         let mut primary: Vec<Vec<Option<usize>>> = self
@@ -256,8 +318,10 @@ impl Table {
         Ok(Merge {
             table: Table {
                 params: self.params.clone(),
+                species: self.species.clone(),
                 version: self.version.max(other.version) + 1,
                 accessions,
+                meta,
                 founders,
                 primary,
             },
@@ -551,6 +615,413 @@ pub fn relate_text(a: &Parsed, b: &Parsed) -> Vec<Rel> {
         .collect()
 }
 
+// ------------------------------------------------------------------ building from genomes
+
+/// One genome offered to a table: its key, its shared-site count `n` against the species
+/// (its own `n`, as for the guard of record 0018) and the mixture flag.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct GenomeIn {
+    pub key: GenomeKey,
+    pub n: u64,
+    pub mixed: bool,
+}
+
+/// Build a table from genomes: put them in table order, refuse those that may not be
+/// registered (`Params::registration`), and build the founders over the rest. `dist` gives
+/// the filtered distance between two accessions.
+pub fn build_ordered<F: Fn(&str, &str) -> u32>(
+    species: &str,
+    genomes: Vec<GenomeIn>,
+    median_n: u64,
+    dist: F,
+    params: &Params,
+) -> Result<Table, CoverError> {
+    let mut genomes = genomes;
+    genomes.sort_by(|a, b| a.key.cmp(&b.key));
+    for w in genomes.windows(2) {
+        if w[0].key.accession == w[1].key.accession {
+            return Err(CoverError::DuplicateAccession(w[0].key.accession.clone()));
+        }
+    }
+    let refused: Vec<Option<Refusal>> = genomes
+        .iter()
+        .map(|g| params.registration(g.n, median_n, g.mixed).err())
+        .collect();
+    let eligible: Vec<bool> = refused.iter().map(Option::is_none).collect();
+    let accessions: Vec<String> = genomes.iter().map(|g| g.key.accession.clone()).collect();
+    let mut t = build_table(
+        accessions.clone(),
+        &eligible,
+        |a, b| dist(&accessions[a], &accessions[b]),
+        params,
+    );
+    t.species = species.to_string();
+    t.meta = genomes
+        .iter()
+        .zip(refused)
+        .map(|(g, refused)| Meta {
+            snapshot: g.key.snapshot,
+            public_date: g.key.public_date.clone(),
+            refused,
+        })
+        .collect();
+    Ok(t)
+}
+
+// ------------------------------------------------------------------ the table file
+
+/// The first line of a founder table file.
+pub const TABLE_MAGIC: &str = "#cast_cover_table\t1";
+
+fn status_word(r: &Option<Refusal>) -> String {
+    match r {
+        None => "ok".into(),
+        Some(Refusal::Mixed) => "mixed".into(),
+        Some(Refusal::LowN { n, median }) => format!("low-n:{n}:{median}"),
+        Some(Refusal::Unspecified) => "refused".into(),
+    }
+}
+
+fn parse_status(w: &str) -> Option<Option<Refusal>> {
+    match w {
+        "ok" => Some(None),
+        "mixed" => Some(Some(Refusal::Mixed)),
+        "refused" => Some(Some(Refusal::Unspecified)),
+        _ => {
+            let rest = w.strip_prefix("low-n:")?;
+            let (n, m) = rest.split_once(':')?;
+            Some(Some(Refusal::LowN {
+                n: n.parse().ok()?,
+                median: m.parse().ok()?,
+            }))
+        }
+    }
+}
+
+/// The text of a founder table file. Deterministic: no clock, no map order. Every rule
+/// that decides the table is a header line, so a table says how it was made.
+pub fn table_text(t: &Table, spec_version: &str) -> String {
+    let p = &t.params;
+    let mut s = format!("{TABLE_MAGIC}\n");
+    let mut line = |k: &str, v: String| {
+        s.push_str(k);
+        s.push('\t');
+        s.push_str(&v);
+        s.push('\n');
+    };
+    line("spec_version", spec_version.into());
+    line("species", t.species.clone());
+    line("table_version", t.version.to_string());
+    line("order", ORDER.into());
+    line(
+        "ladder",
+        p.levels
+            .iter()
+            .map(u32::to_string)
+            .collect::<Vec<_>>()
+            .join(","),
+    );
+    line("delta", p.delta.to_string());
+    line("separation", format!("{}/{}", p.sep_num, p.sep_den));
+    line("refuse_low_n", format!("{}/{}", p.low_n_num, p.low_n_den));
+    line("refuse_mixed", p.refuse_mixed.to_string());
+    for (li, f) in t.founders.iter().enumerate() {
+        let names: Vec<&str> = f.iter().map(|&g| t.accessions[g].as_str()).collect();
+        line(&format!("founders_t{}", p.levels[li]), names.join(","));
+    }
+    s.push_str("accession\tsnapshot\tpublic_date\tstatus");
+    for t_ in &p.levels {
+        s.push_str(&format!("\tt{t_}"));
+    }
+    s.push('\n');
+    for g in 0..t.accessions.len() {
+        s.push_str(&format!(
+            "{}\t{}\t{}\t{}",
+            t.accessions[g],
+            t.meta[g].snapshot,
+            t.meta[g].public_date,
+            status_word(&t.meta[g].refused)
+        ));
+        for li in 0..p.levels.len() {
+            s.push('\t');
+            match t.primary[li][g] {
+                Some(x) => s.push_str(&t.accessions[x]),
+                None => s.push('-'),
+            }
+        }
+        s.push('\n');
+    }
+    s
+}
+
+/// Read and check a founder table file. Returns the table and the spec version it names.
+/// The reader checks what the writer promises: parameters present and well formed, every
+/// founder a genome of the table, every primary a founder of its level, founders their own
+/// primary, and a refused genome with no primary.
+pub fn read_table_text(text: &str) -> Result<(Table, String), CoverError> {
+    let bad = |m: String| CoverError::File(m);
+    let mut lines = text.lines();
+    if lines.next() != Some(TABLE_MAGIC) {
+        return Err(bad("expected the magic line #cast_cover_table<TAB>1".into()));
+    }
+    let mut kv = BTreeMap::new();
+    let mut header: Option<&str> = None;
+    let mut rows: Vec<&str> = Vec::new();
+    for l in lines {
+        if header.is_some() {
+            if !l.is_empty() {
+                rows.push(l);
+            }
+        } else if l.starts_with("accession\t") {
+            header = Some(l);
+        } else if let Some((k, v)) = l.split_once('\t') {
+            if kv.insert(k, v).is_some() {
+                return Err(bad(format!("{k} given twice")));
+            }
+        } else {
+            return Err(bad(format!("bad header line {l:?}")));
+        }
+    }
+    let header = header.ok_or_else(|| bad("no column line".into()))?;
+    let get = |k: &str| {
+        kv.get(k)
+            .copied()
+            .ok_or_else(|| bad(format!("missing {k}")))
+    };
+    let frac = |k: &str| -> Result<(u64, u64), CoverError> {
+        let (a, b) = get(k)?
+            .split_once('/')
+            .ok_or_else(|| bad(format!("{k} must be a/b")))?;
+        let (a, b): (u64, u64) = (
+            a.parse().map_err(|_| bad(format!("{k}: not a number")))?,
+            b.parse().map_err(|_| bad(format!("{k}: not a number")))?,
+        );
+        if b == 0 {
+            return Err(bad(format!("{k}: zero denominator")));
+        }
+        Ok((a, b))
+    };
+    if get("order")? != ORDER {
+        return Err(bad(format!(
+            "order rule {:?} is not defined here (only {ORDER:?})",
+            get("order")?
+        )));
+    }
+    let levels: Vec<u32> = get("ladder")?
+        .split(',')
+        .map(|x| x.parse::<u32>())
+        .collect::<Result<_, _>>()
+        .map_err(|_| bad("ladder: not numbers".into()))?;
+    if levels.is_empty() || levels.windows(2).any(|w| w[0] <= w[1]) {
+        return Err(bad("ladder must be strictly decreasing".into()));
+    }
+    let delta: u32 = get("delta")?
+        .parse()
+        .map_err(|_| bad("delta: not a number".into()))?;
+    let (sn, sd) = frac("separation")?;
+    let (ln, ld) = frac("refuse_low_n")?;
+    let refuse_mixed = match get("refuse_mixed")? {
+        "true" => true,
+        "false" => false,
+        v => return Err(bad(format!("refuse_mixed {v:?}: expected true or false"))),
+    };
+    let params = Params {
+        levels: levels.clone(),
+        delta,
+        sep_num: sn as u32,
+        sep_den: sd as u32,
+        low_n_num: ln,
+        low_n_den: ld,
+        refuse_mixed,
+    };
+    let version: u32 = get("table_version")?
+        .parse()
+        .map_err(|_| bad("table_version: not a number".into()))?;
+    let mut want = vec!["accession", "snapshot", "public_date", "status"]
+        .into_iter()
+        .map(String::from)
+        .collect::<Vec<_>>();
+    want.extend(levels.iter().map(|t| format!("t{t}")));
+    if header.split('\t').collect::<Vec<_>>() != want {
+        return Err(bad("column line does not match the ladder".into()));
+    }
+    let mut accessions = Vec::new();
+    let mut meta = Vec::new();
+    let mut prim_names: Vec<Vec<&str>> = vec![Vec::new(); levels.len()];
+    for r in &rows {
+        let f: Vec<&str> = r.split('\t').collect();
+        if f.len() != want.len() {
+            return Err(bad(format!("row {r:?}: expected {} fields", want.len())));
+        }
+        accessions.push(f[0].to_string());
+        meta.push(Meta {
+            snapshot: f[1]
+                .parse()
+                .map_err(|_| bad(format!("row {r:?}: bad snapshot")))?,
+            public_date: f[2].to_string(),
+            refused: parse_status(f[3]).ok_or_else(|| bad(format!("row {r:?}: bad status")))?,
+        });
+        for (li, v) in f[4..].iter().enumerate() {
+            prim_names[li].push(v);
+        }
+    }
+    let at: BTreeMap<&str, usize> = accessions
+        .iter()
+        .enumerate()
+        .map(|(i, a)| (a.as_str(), i))
+        .collect();
+    if at.len() != accessions.len() {
+        return Err(bad("an accession appears twice".into()));
+    }
+    let mut founders = Vec::new();
+    let mut primary = Vec::new();
+    for (li, t_) in levels.iter().enumerate() {
+        let list = get(&format!("founders_t{t_}"))?;
+        let f: Vec<usize> = if list.is_empty() {
+            Vec::new()
+        } else {
+            list.split(',')
+                .map(|a| {
+                    at.get(a)
+                        .copied()
+                        .ok_or_else(|| bad(format!("founder {a:?} is not a genome of the table")))
+                })
+                .collect::<Result<_, _>>()?
+        };
+        let mut p = Vec::new();
+        for (g, v) in prim_names[li].iter().enumerate() {
+            if *v == "-" {
+                if meta[g].refused.is_none() {
+                    return Err(bad(format!(
+                        "{}: registered but no primary at t{t_}",
+                        accessions[g]
+                    )));
+                }
+                p.push(None);
+            } else {
+                let x = *at
+                    .get(v)
+                    .ok_or_else(|| bad(format!("primary {v:?} is not a genome of the table")))?;
+                if !f.contains(&x) {
+                    return Err(bad(format!("primary {v:?} is not a founder at t{t_}")));
+                }
+                if meta[g].refused.is_some() {
+                    return Err(bad(format!(
+                        "{} is refused but has a primary",
+                        accessions[g]
+                    )));
+                }
+                p.push(Some(x));
+            }
+        }
+        for &x in &f {
+            if p[x] != Some(x) {
+                return Err(bad(format!(
+                    "founder {} is not its own primary at t{t_}",
+                    accessions[x]
+                )));
+            }
+        }
+        founders.push(f);
+        primary.push(p);
+    }
+    Ok((
+        Table {
+            params,
+            species: get("species")?.to_string(),
+            version,
+            accessions,
+            meta,
+            founders,
+            primary,
+        },
+        get("spec_version")?.to_string(),
+    ))
+}
+
+// ------------------------------------------------------------------ input files
+
+/// Read a square distance matrix as TSV: a first line with the accessions (the first cell
+/// is ignored), then one line per accession starting with its name. The matrix must be
+/// symmetric with a zero diagonal and the row names must match the column names in order.
+pub fn read_matrix(text: &str) -> Result<(Vec<String>, Vec<Vec<u32>>), CoverError> {
+    let bad = |m: String| CoverError::File(format!("matrix: {m}"));
+    let mut lines = text.lines().filter(|l| !l.is_empty());
+    let head = lines.next().ok_or_else(|| bad("empty".into()))?;
+    let names: Vec<String> = head.split('\t').skip(1).map(String::from).collect();
+    let mut m: Vec<Vec<u32>> = Vec::with_capacity(names.len());
+    for (i, l) in lines.enumerate() {
+        let mut f = l.split('\t');
+        let name = f.next().unwrap_or("");
+        if names.get(i).map(String::as_str) != Some(name) {
+            return Err(bad(format!(
+                "row {} is {name:?}, expected the column order",
+                i + 1
+            )));
+        }
+        let row: Vec<u32> = f
+            .map(|x| x.parse::<u32>())
+            .collect::<Result<_, _>>()
+            .map_err(|_| bad(format!("row {name:?}: not whole numbers")))?;
+        if row.len() != names.len() {
+            return Err(bad(format!(
+                "row {name:?}: expected {} values",
+                names.len()
+            )));
+        }
+        m.push(row);
+    }
+    if m.len() != names.len() {
+        return Err(bad("not square".into()));
+    }
+    for i in 0..m.len() {
+        if m[i][i] != 0 {
+            return Err(bad(format!("{}: diagonal is not 0", names[i])));
+        }
+        for j in 0..i {
+            if m[i][j] != m[j][i] {
+                return Err(bad(format!("{} and {}: not symmetric", names[i], names[j])));
+            }
+        }
+    }
+    Ok((names, m))
+}
+
+/// Read the genome list of a table: TSV with the columns
+/// `accession snapshot public_date n mixed` (`mixed` is 0 or 1).
+pub fn read_genomes(text: &str) -> Result<Vec<GenomeIn>, CoverError> {
+    let bad = |m: String| CoverError::File(format!("genomes: {m}"));
+    let mut lines = text.lines().filter(|l| !l.is_empty());
+    if lines.next() != Some("accession\tsnapshot\tpublic_date\tn\tmixed") {
+        return Err(bad(
+            "expected the column line accession, snapshot, public_date, n, mixed".into(),
+        ));
+    }
+    let mut out = Vec::new();
+    for l in lines {
+        let f: Vec<&str> = l.split('\t').collect();
+        if f.len() != 5 {
+            return Err(bad(format!("{l:?}: expected 5 fields")));
+        }
+        out.push(GenomeIn {
+            key: GenomeKey {
+                snapshot: f[1]
+                    .parse()
+                    .map_err(|_| bad(format!("{l:?}: bad snapshot")))?,
+                public_date: f[2].to_string(),
+                accession: f[0].to_string(),
+            },
+            n: f[3].parse().map_err(|_| bad(format!("{l:?}: bad n")))?,
+            mixed: match f[4] {
+                "0" => false,
+                "1" => true,
+                _ => return Err(bad(format!("{l:?}: mixed must be 0 or 1"))),
+            },
+        });
+    }
+    Ok(out)
+}
+
 #[cfg(test)]
 mod unit {
     use super::*;
@@ -617,15 +1088,27 @@ mod unit {
 
     #[test]
     fn registration_refuses_low_n_and_mixed() {
-        assert_eq!(registration(1000, 1000, false), Ok(()));
-        assert_eq!(registration(500, 1000, false), Ok(())); // exactly half is not below half
+        let p = Params::default();
+        assert_eq!(p.registration(1000, 1000, false), Ok(()));
+        // exactly half is not below half
+        assert_eq!(p.registration(500, 1000, false), Ok(()));
         assert_eq!(
-            registration(499, 1000, false),
+            p.registration(499, 1000, false),
             Err(Refusal::LowN {
                 n: 499,
                 median: 1000
             })
         );
-        assert_eq!(registration(1000, 1000, true), Err(Refusal::Mixed));
+        assert_eq!(p.registration(1000, 1000, true), Err(Refusal::Mixed));
+        // the rule is a parameter: a table that does not refuse mixtures, or refuses at 1/3
+        let q = Params {
+            refuse_mixed: false,
+            low_n_num: 1,
+            low_n_den: 3,
+            ..Params::default()
+        };
+        assert_eq!(q.registration(1000, 1000, true), Ok(()));
+        assert_eq!(q.registration(334, 1000, false), Ok(()));
+        assert!(q.registration(333, 1000, false).is_err());
     }
 }

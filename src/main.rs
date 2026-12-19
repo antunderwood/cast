@@ -175,6 +175,81 @@ enum Command {
     /// Hierarchical labels (SPEC 7): founder tables and records.
     #[command(subcommand)]
     Name(NameCommand),
+    /// Cover addresses (record 0020, draft): stable labels compared by containment.
+    #[command(subcommand)]
+    Cover(CoverCommand),
+}
+
+#[derive(Subcommand)]
+enum CoverCommand {
+    /// Build a founder table from a distance matrix and a genome list.
+    ///
+    /// Genomes are put in table order (snapshot, public date, accession). A genome
+    /// whose n is under the fraction of the species median n, or that is flagged
+    /// mixed, is refused: it founds nothing and has no address. The table file
+    /// names every rule that made it. The no-false-split guarantee of the rule
+    /// holds when d is a metric; on real filtered d it is measured, not proven.
+    Build {
+        /// Distance matrix (TSV: a line of accessions, then one line per accession).
+        #[arg(long)]
+        matrix: PathBuf,
+        /// Genome list (TSV: accession, snapshot, public_date, n, mixed).
+        #[arg(long)]
+        genomes: PathBuf,
+        /// Species code of the table.
+        #[arg(long)]
+        species: String,
+        /// Species median n. Default: the value of data/min_n.tsv for the species.
+        #[arg(long)]
+        median_n: Option<u64>,
+        /// Ladder of thresholds, coarse to fine, comma separated.
+        #[arg(long, default_value = "250,100,50,25,10,5,2")]
+        ladder: String,
+        /// Ball margin delta.
+        #[arg(long, default_value_t = cast::cover::DELTA)]
+        delta: u32,
+        /// Output table file.
+        #[arg(short, long)]
+        output: PathBuf,
+    },
+    /// The address of a sample against a table: a query, from its distances to the founders.
+    ///
+    /// The distance file has one line per founder, `accession<TAB>d` (founders only
+    /// are read; every founder of the table must be present). Prints the written
+    /// form, the spoken form and the levels at which no founder covers the sample
+    /// (provisional there). With --n, also whether the sample could be registered.
+    Address {
+        /// Table file from `cast cover build`.
+        #[arg(long)]
+        table: PathBuf,
+        /// Distances of the sample to the founders.
+        #[arg(long)]
+        distances: PathBuf,
+        /// The sample's own n, to check that it could be registered.
+        #[arg(long)]
+        n: Option<u64>,
+        /// The sample carries the mixture flag.
+        #[arg(long)]
+        mixed: bool,
+        /// Species median n (default: data/min_n.tsv).
+        #[arg(long)]
+        median_n: Option<u64>,
+    },
+    /// Compare two addresses in written or spoken form, level by level.
+    ///
+    /// Prints one line per level: same-cell, contained or apart. Contained is a
+    /// possible link, apart is a prompt not to compare; neither says that two
+    /// isolates are or are not related. A spoken form has no ball, so it can only
+    /// give same-cell or apart.
+    Relate {
+        /// First address, for example 3.17.52-4~3:50,51.
+        a: String,
+        /// Second address.
+        b: String,
+        /// Number of levels in the table's ladder.
+        #[arg(long, default_value_t = 7)]
+        levels: usize,
+    },
 }
 
 #[derive(Subcommand)]
@@ -1064,6 +1139,7 @@ fn run() -> Result<()> {
             writeln!(out, "mixed_positions\t{}", c.mixed)?;
             writeln!(out, "flag\t{}", s.flag)?;
         }
+        Command::Cover(c) => run_cover(c, &mut out)?,
         Command::Name(NameCommand::Spoken { forms }) => {
             for f in &forms {
                 let s = cast::spoken::parse_spoken(f)?;
@@ -1221,5 +1297,162 @@ fn run() -> Result<()> {
         }
     }
     out.flush()?;
+    Ok(())
+}
+
+fn run_cover(c: CoverCommand, out: &mut impl Write) -> Result<()> {
+    use cast::cover;
+    match c {
+        CoverCommand::Build {
+            matrix,
+            genomes,
+            species,
+            median_n,
+            ladder,
+            delta,
+            output,
+        } => {
+            let median = match median_n.or_else(|| cast::minn::median_n(&species)) {
+                Some(m) => m,
+                None => anyhow::bail!(
+                    "species {species:?} has no minimum-n value in data/min_n.tsv; give --median-n"
+                ),
+            };
+            let levels: Vec<u32> = ladder
+                .split(',')
+                .map(|x| x.trim().parse::<u32>())
+                .collect::<Result<_, _>>()
+                .context("--ladder must be whole numbers separated by commas")?;
+            anyhow::ensure!(
+                !levels.is_empty() && levels.windows(2).all(|w| w[0] > w[1]),
+                "--ladder must be strictly decreasing"
+            );
+            let params = cover::Params {
+                levels,
+                delta,
+                ..cover::Params::default()
+            };
+            let (names, mat) = cover::read_matrix(
+                &std::fs::read_to_string(&matrix)
+                    .with_context(|| format!("reading {}", matrix.display()))?,
+            )?;
+            let gs = cover::read_genomes(
+                &std::fs::read_to_string(&genomes)
+                    .with_context(|| format!("reading {}", genomes.display()))?,
+            )?;
+            let at: std::collections::BTreeMap<&str, usize> = names
+                .iter()
+                .enumerate()
+                .map(|(i, a)| (a.as_str(), i))
+                .collect();
+            for g in &gs {
+                anyhow::ensure!(
+                    at.contains_key(g.key.accession.as_str()),
+                    "genome {} is not in the matrix",
+                    g.key.accession
+                );
+            }
+            let table =
+                cover::build_ordered(&species, gs, median, |a, b| mat[at[a]][at[b]], &params)?;
+            std::fs::write(&output, cover::table_text(&table, cast::SPEC_VERSION))
+                .with_context(|| format!("writing {}", output.display()))?;
+            writeln!(out, "genomes\t{}", table.accessions.len())?;
+            writeln!(
+                out,
+                "refused\t{}",
+                table.meta.iter().filter(|m| m.refused.is_some()).count()
+            )?;
+            for (li, f) in table.founders.iter().enumerate() {
+                writeln!(out, "founders_t{}\t{}", params.levels[li], f.len())?;
+            }
+        }
+        CoverCommand::Address {
+            table,
+            distances,
+            n,
+            mixed,
+            median_n,
+        } => {
+            let (t, spec) = cover::read_table_text(
+                &std::fs::read_to_string(&table)
+                    .with_context(|| format!("reading {}", table.display()))?,
+            )?;
+            anyhow::ensure!(
+                spec == cast::SPEC_VERSION,
+                "the table is for spec version {spec}, this cast is {}: comparing across versions is refused",
+                cast::SPEC_VERSION
+            );
+            let mut d: std::collections::BTreeMap<String, u32> = Default::default();
+            for l in std::fs::read_to_string(&distances)
+                .with_context(|| format!("reading {}", distances.display()))?
+                .lines()
+                .filter(|l| !l.is_empty())
+            {
+                let (a, v) = l
+                    .split_once('\t')
+                    .with_context(|| format!("distance line {l:?}: expected accession<TAB>d"))?;
+                d.insert(
+                    a.to_string(),
+                    v.parse().with_context(|| format!("distance line {l:?}"))?,
+                );
+            }
+            let mut founders: Vec<usize> = t.founders.iter().flatten().copied().collect();
+            founders.sort_unstable();
+            founders.dedup();
+            for &f in &founders {
+                anyhow::ensure!(
+                    d.contains_key(&t.accessions[f]),
+                    "no distance given for founder {}",
+                    t.accessions[f]
+                );
+            }
+            let a = t.address_query(|x| d[&t.accessions[x]]);
+            writeln!(out, "address\t{}", cover::render(&t, &a))?;
+            writeln!(out, "spoken\t{}", cover::render_spoken(&t, &a))?;
+            let prov: Vec<String> = a
+                .primary
+                .iter()
+                .enumerate()
+                .filter(|(_, p)| p.is_none())
+                .map(|(li, _)| format!("t{}", t.params.levels[li]))
+                .collect();
+            writeln!(
+                out,
+                "provisional\t{}",
+                if prov.is_empty() {
+                    "-".into()
+                } else {
+                    prov.join(",")
+                }
+            )?;
+            if let Some(n) = n {
+                let median = median_n
+                    .or_else(|| cast::minn::median_n(&t.species))
+                    .with_context(|| {
+                        format!(
+                            "species {:?} has no minimum-n value; give --median-n",
+                            t.species
+                        )
+                    })?;
+                match t.params.registration(n, median, mixed) {
+                    Ok(()) => writeln!(out, "registration\tok")?,
+                    Err(r) => writeln!(out, "registration\trefused\t{r:?}")?,
+                }
+            }
+        }
+        CoverCommand::Relate { a, b, levels } => {
+            let (pa, pb) = (cover::parse(&a, levels)?, cover::parse(&b, levels)?);
+            let rels = cover::relate_text(&pa, &pb);
+            for (li, r) in rels.iter().enumerate() {
+                let w = match r {
+                    cover::Rel::SameCell => "same-cell",
+                    cover::Rel::Contained => "contained",
+                    cover::Rel::Apart => "apart",
+                };
+                writeln!(out, "level{}\t{w}", li + 1)?;
+            }
+            writeln!(out, "shared_prefix\t{}", cover::shared_prefix_len(&pa, &pb))?;
+        }
+    }
     Ok(())
 }

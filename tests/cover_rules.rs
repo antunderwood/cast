@@ -166,7 +166,7 @@ fn refused_genomes_found_nothing_and_join_no_ball() {
     // a refused genome as a query: provisional address, never a registered one
     let q = t.address_query(|x| l1(&pts[3], &pts[x]));
     assert_eq!(
-        registration(10, 100, false),
+        Params::default().registration(10, 100, false),
         Err(Refusal::LowN { n: 10, median: 100 })
     );
     let text = render(&t, &q);
@@ -268,4 +268,146 @@ fn delta_is_a_table_parameter_and_changes_the_ball_only() {
     assert_eq!(t1.primary, t2.primary);
     assert_eq!(Params::default().delta, 1);
     assert_eq!(p2.radius(6), 1 + 2 + 2);
+}
+
+// ------------------------------------------------------------------ the table file
+
+fn sample_table(delta: u32, ladder: &[u32]) -> Table {
+    let pts = population(77, 150);
+    let genomes: Vec<GenomeIn> = (0..150)
+        .map(|i| GenomeIn {
+            key: key(1 + (i / 100) as u32, "2025-03-01", &format!("GCA_{i:09}.1")),
+            n: if i == 7 { 10 } else { 1000 },
+            mixed: i == 11,
+        })
+        .collect();
+    let params = Params {
+        delta,
+        levels: ladder.to_vec(),
+        ..Params::default()
+    };
+    let idx = |a: &str| a[4..13].parse::<usize>().unwrap();
+    let mut t = build_ordered(
+        "TST",
+        genomes,
+        1000,
+        |a, b| l1(&pts[idx(a)], &pts[idx(b)]),
+        &params,
+    )
+    .unwrap();
+    t.species = "TST".into();
+    t
+}
+
+#[test]
+fn table_file_round_trips_byte_for_byte_and_names_every_rule() {
+    let t = sample_table(1, &[250, 100, 50, 25, 10, 5, 2]);
+    // low n and mixed genomes are refused and found nothing
+    assert_eq!(
+        t.meta[7].refused,
+        Some(Refusal::LowN {
+            n: 10,
+            median: 1000
+        })
+    );
+    assert_eq!(t.meta[11].refused, Some(Refusal::Mixed));
+    let text = table_text(&t, "cast:1-dev.1");
+    for line in [
+        "spec_version\tcast:1-dev.1",
+        "order\tsnapshot,public_date,accession",
+        "ladder\t250,100,50,25,10,5,2",
+        "delta\t1",
+        "separation\t1/2",
+        "refuse_low_n\t1/2",
+        "refuse_mixed\ttrue",
+    ] {
+        assert!(text.contains(line), "missing header line {line:?}");
+    }
+    let (back, spec) = read_table_text(&text).unwrap();
+    assert_eq!(spec, "cast:1-dev.1");
+    assert_eq!(back, t);
+    assert_eq!(table_text(&back, &spec), text);
+}
+
+#[test]
+fn rule_changes_are_table_parameters_not_code() {
+    // another delta and another ladder: the same code, a different (and valid) table
+    let t = sample_table(2, &[100, 25, 5]);
+    let text = table_text(&t, "cast:1-dev.1");
+    assert!(text.contains("delta\t2"));
+    assert!(text.contains("ladder\t100,25,5"));
+    let (back, _) = read_table_text(&text).unwrap();
+    assert_eq!(back.params.delta, 2);
+    assert_eq!(back.params.levels, [100, 25, 5]);
+    assert_eq!(back, t);
+    // and a table made under one rule is not mergeable with one made under another
+    let t1 = sample_table(1, &[100, 25, 5]);
+    assert_eq!(t1.merge_append(&t), Err(CoverError::ParamsDiffer));
+}
+
+#[test]
+fn a_merged_table_round_trips_with_its_version_and_appended_founders() {
+    let a = sample_table(1, &[250, 100, 50, 25, 10, 5, 2]);
+    let mut b = sample_table(1, &[250, 100, 50, 25, 10, 5, 2]);
+    // make b a different node's table: rename its genomes
+    for (i, acc) in b.accessions.iter_mut().enumerate() {
+        *acc = format!("GCA_{:09}.1", 1000 + i);
+    }
+    let m = a.merge_append(&b).unwrap();
+    let text = table_text(&m.table, "cast:1-dev.1");
+    assert!(text.contains("table_version\t2"));
+    let (back, _) = read_table_text(&text).unwrap();
+    assert_eq!(back, m.table);
+}
+
+#[test]
+fn a_damaged_table_file_is_refused_with_the_reason() {
+    let t = sample_table(1, &[250, 100, 50, 25, 10, 5, 2]);
+    let good = table_text(&t, "cast:1-dev.1");
+    let refuse = |text: String, why: &str| {
+        let e = read_table_text(&text).expect_err(why).to_string();
+        assert!(e.contains(why), "{e:?} should mention {why:?}");
+    };
+    refuse(
+        good.replacen("#cast_cover_table\t1", "#cast_cover_table\t2", 1),
+        "magic",
+    );
+    refuse(
+        good.replace("order\tsnapshot,public_date,accession", "order\tdate"),
+        "order rule",
+    );
+    refuse(
+        good.replace("ladder\t250,", "ladder\t100,250,"),
+        "decreasing",
+    );
+    refuse(good.replace("delta\t1", "delta\tx"), "delta");
+    refuse(
+        good.replace("refuse_mixed\ttrue", "refuse_mixed\tmaybe"),
+        "refuse_mixed",
+    );
+    // a primary that is not a founder
+    let first = t.accessions[0].clone();
+    let victim = t.accessions[3].clone();
+    let line_at = good.find(&format!("\n{victim}\t")).unwrap() + 1;
+    let line_end = good[line_at..].find('\n').unwrap() + line_at;
+    let line = &good[line_at..line_end];
+    let mut f: Vec<&str> = line.split('\t').collect();
+    let last = f.len() - 1;
+    let other = t.accessions[5].clone();
+    f[last] = &other;
+    let damaged = format!("{}{}{}", &good[..line_at], f.join("\t"), &good[line_end..]);
+    let e = read_table_text(&damaged).unwrap_err().to_string();
+    assert!(
+        e.contains("not a founder") || e.contains("own primary"),
+        "{e}"
+    );
+    // a founder that is not a genome
+    refuse(
+        good.replacen(
+            &format!("founders_t250\t{first}"),
+            "founders_t250\tGCA_nope",
+            1,
+        ),
+        "not a genome",
+    );
 }
