@@ -104,6 +104,9 @@ pub struct WindowCounts {
     pub removed_palindromic: u64,
     /// Clean windows whose identifier occurs more than once in the assembly.
     pub removed_not_single_copy: u64,
+    /// Single-copy windows that hold a base the per-base read mask removed
+    /// (record 0007). Always 0 without a mask.
+    pub removed_masked: u64,
     pub sites: u64,
 }
 
@@ -115,6 +118,14 @@ pub enum ProfileError {
         "contig {contig} is longer than 4,294,967,295 bases; offsets do not fit the profile file"
     )]
     ContigTooLong { contig: usize },
+    #[error("the mask has {mask} contigs but the assembly has {assembly}")]
+    MaskContigCount { mask: usize, assembly: usize },
+    #[error("contig {contig}: the mask covers {mask} bases but the contig has {assembly}")]
+    MaskContigLength {
+        contig: usize,
+        mask: usize,
+        assembly: usize,
+    },
 }
 
 /// One window with clean flanks, before the single-copy filter.
@@ -256,6 +267,69 @@ pub fn profile_assembly_threads(
     k: usize,
     threads: usize,
 ) -> Result<(Profile, WindowCounts), ProfileError> {
+    build_profile(contigs, None, k, threads)
+}
+
+/// The profile of an assembly that the per-base read mask (SPEC 7.2) is applied
+/// to, with the single-copy filter run on the assembly as it is before the mask
+/// (SPEC 2.3, record 0007).
+///
+/// `contigs` is the unmasked assembly and `masked[c][p]` is true when the mask
+/// removed base `p` of contig `c`. Identifiers are counted on `contigs`, so a
+/// copy of a repeat that the mask touches still counts as a copy, and the other
+/// copy never becomes single-copy. Then every site whose window (its `k` bases)
+/// holds a masked base is dropped. With no masked base the profile is the same,
+/// byte for byte, as [`profile_assembly`] gives.
+///
+/// Record 0011 counts a copy that has one ambiguous base. This goes further: it
+/// counts a copy whatever number of bases the mask removed from it.
+pub fn profile_assembly_masked(
+    contigs: &[Vec<u8>],
+    masked: &[Vec<bool>],
+    k: usize,
+    threads: usize,
+) -> Result<(Profile, WindowCounts), ProfileError> {
+    if masked.len() != contigs.len() {
+        return Err(ProfileError::MaskContigCount {
+            mask: masked.len(),
+            assembly: contigs.len(),
+        });
+    }
+    for (ci, (c, m)) in contigs.iter().zip(masked).enumerate() {
+        if c.len() != m.len() {
+            return Err(ProfileError::MaskContigLength {
+                contig: ci,
+                mask: m.len(),
+                assembly: c.len(),
+            });
+        }
+    }
+    build_profile(contigs, Some(masked), k, threads)
+}
+
+/// For each contig, the number of masked bases among the first `p` bases, for `p` from 0 to the length.
+fn mask_prefix(masked: &[Vec<bool>]) -> Vec<Vec<u32>> {
+    masked
+        .iter()
+        .map(|m| {
+            let mut v = Vec::with_capacity(m.len() + 1);
+            let mut run = 0u32;
+            v.push(0);
+            for &b in m {
+                run += b as u32;
+                v.push(run);
+            }
+            v
+        })
+        .collect()
+}
+
+fn build_profile(
+    contigs: &[Vec<u8>],
+    masked: Option<&[Vec<bool>]>,
+    k: usize,
+    threads: usize,
+) -> Result<(Profile, WindowCounts), ProfileError> {
     if k % 2 == 0 || !(3..=31).contains(&k) {
         return Err(ProfileError::BadK(k));
     }
@@ -318,6 +392,8 @@ pub fn profile_assembly_threads(
     // Single-copy filter: groups of one with a known allele become sites. The
     // order within a group never reaches the output, so an unstable sort is fine.
     copies.sort_unstable_by_key(|c| c.id);
+    let prefix = masked.map(mask_prefix);
+    let half = (k - 1) / 2;
     let mut sites = Vec::new();
     let mut positions = Vec::new();
     let mut i = 0;
@@ -328,7 +404,17 @@ pub fn profile_assembly_threads(
         }
         if j - i == 1 {
             let c = &copies[i];
-            if c.allele != NO_ALLELE {
+            // The mask runs after the copy count (record 0007): it removes
+            // this site if its window holds a masked base, and never makes
+            // another site single-copy.
+            let hit = prefix.as_ref().is_some_and(|pre| {
+                let v = &pre[c.contig as usize];
+                let (lo, hi) = (c.offset as usize - half, c.offset as usize + half + 1);
+                v[hi] - v[lo] > 0
+            });
+            if c.allele != NO_ALLELE && hit {
+                counts.removed_masked += 1;
+            } else if c.allele != NO_ALLELE {
                 sites.push(Site {
                     id: c.id,
                     allele: b"ACGT"[c.allele as usize],
