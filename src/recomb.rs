@@ -470,9 +470,28 @@ fn filtered_distance_with(
         None
     };
     match orders {
-        Some((oa, ob)) => Ok(filter_by_order(a, b, oa, ob, params)),
-        None => Ok(filter_by_sorting(a, b, params)),
+        Some((oa, ob)) => Ok(filter_by_order(a, b, oa, ob, params, false).0),
+        None => Ok(filter_by_sorting(a, b, params, false).0),
     }
+}
+
+/// [`filtered_distance`] and the identifiers of the kept differences, in
+/// ascending order: the sites that count in the filtered `d` (SPEC 4). Their
+/// number is `filtered.d`. This is the set the triangle check works on
+/// (`cast name triangle`, docs/decisions/0024): it depends on the two
+/// profiles and `params` only.
+pub fn filtered_distance_with_ids(
+    a: &Profile,
+    b: &Profile,
+    params: &FilterParams,
+) -> Result<(FilteredComparison, Vec<u64>), VersionError> {
+    check_comparable(a, b)?;
+    let (fc, ids) = match a.position_order().zip(b.position_order()) {
+        Some((oa, ob)) => filter_by_order(a, b, oa, ob, params, true),
+        None => filter_by_sorting(a, b, params, true),
+    };
+    debug_assert_eq!(ids.len() as u64, fc.filtered.d);
+    Ok((fc, ids))
 }
 
 /// The filter from each profile's [`PositionOrder`]: one merge that flags the
@@ -485,7 +504,8 @@ fn filter_by_order(
     oa: &PositionOrder,
     ob: &PositionOrder,
     params: &FilterParams,
-) -> FilteredComparison {
+    want_ids: bool,
+) -> (FilteredComparison, Vec<u64>) {
     let (sa, sb) = (a.sites(), b.sites());
     // Site indices, in each profile, of the sites the other lacks and of the
     // shared sites that differ. Both lists are short in a close pair.
@@ -524,14 +544,22 @@ fn filter_by_order(
         masked_differences: 0,
         params: *params,
     };
+    // Identifiers of all differences (ascending: `diff_a` is in site order).
+    let all_ids = |want: bool| -> Vec<u64> {
+        if want {
+            diff_a.iter().map(|&i| sa[i as usize].id).collect()
+        } else {
+            Vec::new()
+        }
+    };
     // SPEC 4 step 1.
     if d < 3 {
-        return unchanged;
+        return (unchanged, all_ids(want_ids));
     }
     let thr = threshold(d, n, params);
     if thr > d {
         // No window can hold more differences than the pair has.
-        return unchanged;
+        return (unchanged, all_ids(want_ids));
     }
     // Every masked site, once from each isolate's order, as (identifier,
     // differs). `diff_a` and `diff_b` are in site order, so a binary search
@@ -550,26 +578,46 @@ fn filter_by_order(
     masked.dedup();
     let masked_sites = masked.len() as u64;
     let masked_differences = masked.iter().filter(|m| m.1).count() as u64;
-    FilteredComparison {
-        filtered: Comparison {
-            d: d - masked_differences,
-            n: n - masked_sites,
+    let kept = if want_ids {
+        // `masked` is sorted by (identifier, differs): the identifiers of the
+        // masked differences, ascending.
+        let gone: Vec<u64> = masked.iter().filter(|m| m.1).map(|m| m.0).collect();
+        all_ids(true)
+            .into_iter()
+            .filter(|id| gone.binary_search(id).is_err())
+            .collect()
+    } else {
+        Vec::new()
+    };
+    (
+        FilteredComparison {
+            filtered: Comparison {
+                d: d - masked_differences,
+                n: n - masked_sites,
+            },
+            masked_sites,
+            masked_differences,
+            ..unchanged
         },
-        masked_sites,
-        masked_differences,
-        ..unchanged
-    }
+        kept,
+    )
 }
 
 /// The filter with the shared sites sorted by position for every pair (the
 /// method before [`PositionOrder`]).
-fn filter_by_sorting(a: &Profile, b: &Profile, params: &FilterParams) -> FilteredComparison {
+fn filter_by_sorting(
+    a: &Profile,
+    b: &Profile,
+    params: &FilterParams,
+    want_ids: bool,
+) -> (FilteredComparison, Vec<u64>) {
     let (sa, sb) = (a.sites(), b.sites());
     let (pa, pb) = (a.positions(), b.positions());
     let cap = sa.len().min(sb.len());
     let mut keys_a: Vec<u64> = Vec::with_capacity(cap);
     let mut keys_b: Vec<u64> = Vec::with_capacity(cap);
     let mut differs: Vec<bool> = Vec::with_capacity(cap);
+    let mut shared_ids: Vec<u64> = Vec::new();
     let (mut i, mut j, mut d) = (0, 0, 0u64);
     while i < sa.len() && j < sb.len() {
         match sa[i].id.cmp(&sb[j].id) {
@@ -579,6 +627,9 @@ fn filter_by_sorting(a: &Profile, b: &Profile, params: &FilterParams) -> Filtere
                 let x = sa[i].allele != sb[j].allele;
                 d += x as u64;
                 differs.push(x);
+                if want_ids {
+                    shared_ids.push(sa[i].id);
+                }
                 keys_a.push(key(pa[i].contig, pa[i].offset));
                 keys_b.push(key(pb[j].contig, pb[j].offset));
                 i += 1;
@@ -597,14 +648,26 @@ fn filter_by_sorting(a: &Profile, b: &Profile, params: &FilterParams) -> Filtere
         masked_differences: 0,
         params: *params,
     };
+    let diff_ids = |marked: Option<&[bool]>| -> Vec<u64> {
+        if !want_ids {
+            return Vec::new();
+        }
+        shared_ids
+            .iter()
+            .zip(&differs)
+            .enumerate()
+            .filter(|(s, (_, &x))| x && !marked.is_some_and(|m| m[*s]))
+            .map(|(_, (&id, _))| id)
+            .collect()
+    };
     // SPEC 4 step 1.
     if unfiltered.d < 3 {
-        return unchanged;
+        return (unchanged, diff_ids(None));
     }
     let thr = threshold(unfiltered.d, unfiltered.n, params);
     if thr > unfiltered.d {
         // No window can hold more differences than the pair has.
-        return unchanged;
+        return (unchanged, diff_ids(None));
     }
     let mut marked = vec![false; differs.len()];
     let order = sorted_order(&keys_a);
@@ -632,15 +695,19 @@ fn filter_by_sorting(a: &Profile, b: &Profile, params: &FilterParams) -> Filtere
         .zip(&differs)
         .filter(|(&m, &x)| m && x)
         .count() as u64;
-    FilteredComparison {
-        filtered: Comparison {
-            d: unfiltered.d - masked_differences,
-            n: unfiltered.n - masked_sites,
+    let kept = diff_ids(Some(&marked));
+    (
+        FilteredComparison {
+            filtered: Comparison {
+                d: unfiltered.d - masked_differences,
+                n: unfiltered.n - masked_sites,
+            },
+            masked_sites,
+            masked_differences,
+            ..unchanged
         },
-        masked_sites,
-        masked_differences,
-        ..unchanged
-    }
+        kept,
+    )
 }
 
 #[cfg(test)]

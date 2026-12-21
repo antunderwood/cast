@@ -23,6 +23,7 @@ pub mod name_merged;
 pub mod name_migrate;
 pub mod name_query;
 pub mod name_records;
+pub mod name_triangle;
 pub mod profile;
 pub mod recomb;
 mod site;

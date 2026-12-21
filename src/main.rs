@@ -619,6 +619,82 @@ enum NameCommand {
         #[arg(long)]
         joins: Option<PathBuf>,
     },
+    /// Triangle check of the single-linkage groups (SPEC 7.10, record 0024).
+    ///
+    /// A merged group is single linkage, so two genomes A and C can sit in it
+    /// through a chain (A, B, ..., C) while the direct d(A, C) is above t. For
+    /// every such pair this reports the direct d, the sum of the link d along
+    /// the chain, v = d - sum (positive: the triangle is broken), the cap U (the
+    /// A to C differences that no link of the chain reports, because a chain
+    /// genome lacks the site or the recombination filter removed it from every
+    /// link that differs there) and the slack U - v. v is never above U. A pair
+    /// is `hidden` when d - U <= t (only sites the chain cannot see put the pair
+    /// above t) and `drift` when d - U > t (the visible differences alone are
+    /// above t: real chaining). A group carries a flag when it holds such a pair.
+    ///
+    /// The cap needs the identifiers of the kept differences of the direct pair
+    /// and of every link: give the profiles (--profiles) or the diffs files of
+    /// `cast name diffs` that other labs share (--diffs). Without them the cap
+    /// is NA and the pair is `unchecked`; with --pairs (a, c, d_filtered,
+    /// n_filtered) and --hole-rate the report gives est_hidden = hole_rate * d,
+    /// an estimate and not a bound. For a chain of two links and the profile of
+    /// the middle genome, b_lacks is the number of A to C differences at sites
+    /// the middle genome lacks, and filter_term the rest of U.
+    Triangle {
+        /// Founder table (record 0013).
+        #[arg(long)]
+        table: PathBuf,
+        /// Records files (JSON lines) of `cast name build` or `cast name assign`.
+        #[arg(long, required = true, num_args = 1..)]
+        records: Vec<PathBuf>,
+        /// Folder of <accession>.castp: the kept differences of every pair of a
+        /// group are computed here.
+        #[arg(long)]
+        profiles: Option<PathBuf>,
+        /// Diffs files, or folders of *.diffs files, from `cast name diffs`.
+        #[arg(long, num_args = 1..)]
+        diffs: Vec<PathBuf>,
+        /// Direct comparisons without identifiers (TSV: a, c, d_filtered, n_filtered).
+        #[arg(long)]
+        pairs: Option<PathBuf>,
+        /// Levels, comma separated, from the ladder 250,100,50,25,10,5,2,0.
+        #[arg(long, default_value = "10,5,2")]
+        levels: String,
+        /// Share of the A to C differences that the middle genome cannot see,
+        /// for the est_hidden column. It depends on species and lineage (0.07 to
+        /// 0.57 in the four sets of the lemma): an estimate, never a bound.
+        #[arg(long)]
+        hole_rate: Option<f64>,
+        /// Threads for the comparisons. The output is the same for every count.
+        #[arg(long, default_value_t = 4)]
+        threads: usize,
+        /// Profiles per tile held in memory (two tiles at a time).
+        #[arg(long, default_value_t = 32)]
+        tile: usize,
+        /// A group above this many genomes is listed as skipped, not checked.
+        #[arg(long, default_value_t = 1000)]
+        max_group: usize,
+        /// Output: one row per pair above t (TSV).
+        #[arg(short, long)]
+        output: PathBuf,
+        /// Output: one row per group (TSV).
+        #[arg(long)]
+        groups: PathBuf,
+    },
+    /// Write the kept differences of two profiles (SPEC 7.10), for another lab's
+    /// triangle check. The file holds the spec version, both accessions and
+    /// profile hashes, d and n, and one identifier per difference. An
+    /// identifier is the two 15-base flanks of the site: the file shows the
+    /// sequence around each difference and nothing else of the genomes.
+    Diffs {
+        /// First profile (<accession>.castp; the accession is the file stem).
+        a: PathBuf,
+        /// Second profile.
+        b: PathBuf,
+        /// Output file (name it <a>__<c>.diffs, accessions in order).
+        #[arg(short, long)]
+        output: PathBuf,
+    },
     /// Outbreak candidates at a level (issue 86): which genomes are candidates
     /// for the same outbreak as this isolate, or as the cluster of this label?
     ///
@@ -1404,6 +1480,84 @@ fn run() -> Result<()> {
                     q.unrecorded
                 );
             }
+        }
+        Command::Name(NameCommand::Triangle {
+            table,
+            records,
+            profiles,
+            diffs,
+            pairs,
+            levels,
+            hole_rate,
+            threads,
+            tile,
+            max_group,
+            output,
+            groups,
+        }) => {
+            let levels = cast::name_query::parse_levels(&levels)?;
+            if let Some(q) = hole_rate {
+                anyhow::ensure!((0.0..=1.0).contains(&q), "--hole-rate is a share, 0 to 1");
+            }
+            let s = cast::name_triangle::run(&cast::name_triangle::Options {
+                table: &table,
+                records: &records,
+                profiles: profiles.as_deref(),
+                diffs: &diffs,
+                pairs: pairs.as_deref(),
+                levels,
+                hole_rate,
+                threads,
+                tile,
+                max_group,
+                output: &output,
+                groups: &groups,
+            })?;
+            writeln!(out, "pairs_over_t\t{}", s.pairs_over_t)?;
+            writeln!(out, "exact\t{}", s.exact)?;
+            writeln!(out, "unchecked\t{}", s.pairs_over_t - s.exact)?;
+            writeln!(out, "pairs_unknown\t{}", s.pairs_unknown)?;
+            writeln!(out, "bound_violations\t{}", s.bound_violations)?;
+            writeln!(out, "record_mismatches\t{}", s.record_mismatches)?;
+            writeln!(out, "skipped_groups\t{}", s.skipped_groups)?;
+            writeln!(
+                out,
+                "t\tgroups\twith_pairs_over_t\twith_hidden\twith_drift_only\twith_break\tunchecked"
+            )?;
+            for l in &s.per_level {
+                writeln!(
+                    out,
+                    "{}\t{}\t{}\t{}\t{}\t{}\t{}",
+                    l.t,
+                    l.groups,
+                    l.with_pairs_over_t,
+                    l.with_hidden,
+                    l.with_drift_only,
+                    l.with_break,
+                    l.unchecked
+                )?;
+            }
+            anyhow::ensure!(
+                s.bound_violations == 0 && s.record_mismatches == 0,
+                "the check failed its own tests: {} bound violations, {} record mismatches",
+                s.bound_violations,
+                s.record_mismatches
+            );
+        }
+        Command::Name(NameCommand::Diffs { a, b, output }) => {
+            let stem = |p: &std::path::Path| {
+                p.file_stem()
+                    .map(|s| s.to_string_lossy().into_owned())
+                    .unwrap_or_default()
+            };
+            let (pa, pb) = (cast::read_profile(&a)?, cast::read_profile(&b)?);
+            let c = cast::name_triangle::write_diffs(
+                &output,
+                (&stem(&a), &pa),
+                (&stem(&b), &pb),
+                &cast::FilterParams::default(),
+            )?;
+            writeln!(out, "d\t{}\nn\t{}", c.d, c.n)?;
         }
         Command::Name(NameCommand::Merged {
             table,
