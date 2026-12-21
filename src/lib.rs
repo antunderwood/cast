@@ -27,6 +27,7 @@ pub mod profile;
 pub mod recomb;
 mod site;
 pub mod sketch;
+pub mod wcsig;
 pub mod spoken;
 
 pub use distance::{distance, Comparison, VersionError};
