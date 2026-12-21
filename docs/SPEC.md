@@ -699,6 +699,52 @@ SNPs (a distant reference) can fail the gate; that is the intended result.
   check it.
 - Lineage numbers can be large in diverse species. This is not measured.
 
+### 7.10 Triangle check of a group (proposed, record 0024, not in force)
+
+A merged group (7.4, 7.9) is single linkage. Two genomes A and C can be in one group
+through a chain A, B1, ..., Bk, C of links of at most `t` SNPs, while the direct
+`d(A, C)` is above `t`. The triangle check says how much of that gap comes from
+differences that no genome of the chain can see. It changes no label and no `d`. It is
+a report. It does not rule a genome in or out (7.7 stays flag-only).
+
+1. **Kept differences.** For a pair X, Y, `K(X, Y)` is the set of shared sites with
+   different alleles that the recombination filter (4) does not remove. Then
+   `|K(X, Y)|` is the filtered `d`. The check uses exact-site `d` only. Bracket
+   alignment (record 0009) is not covered, because its markers are chosen for each pair.
+2. **Chain.** For A and C in one group with `d(A, C) > t`, the chain is the path over
+   the links of the records (a pair in a `within_t` list, no genome held as `mixed` or
+   `low-n`) with the smallest sum of link `d`, then the fewest links, then the smaller
+   accession at the first difference. This chain is the largest break that any chain
+   gives for the pair. It is a worst case, not the chain that made the cluster.
+3. **Cap.** `W` is the union of `K` over the links. The cap is `U = |K(A, C) minus W|`:
+   the A to C differences that no link reports. A site is in `U` only if a chain genome
+   lacks it, or the filter removed it from every link that differs there. The break is
+   `v = d(A, C) - (sum of the link d)`. Then `v <= U` for any three or more genomes and
+   any filter setting: `d(A, C) = |K(A, C) and W| + U` and `|W| <= sum of the link d`.
+   The slack is `U - v`. For a chain of two links, `b_lacks` is the part of `U` at sites
+   the middle genome lacks, and `filter_term = U - b_lacks`.
+4. **Verdict.** `seen = d(A, C) - U`. The pair is `hidden` when `seen <= t`: the A to C
+   differences that the chain can see are within `t`, and only sites it cannot see put
+   the pair above `t`. The pair is `drift` when `seen > t`: the visible differences
+   alone are above `t`, so the group grew by chaining. A group carries the flag of its
+   worst pair: `break` (some `v > 0`), `hidden`, `drift`, `none`, or `unchecked`.
+5. **Evidence.** The cap needs the identifiers of `K(A, C)` and of `K` of every link.
+   With them the row is `exact`. Without them the cap is `NA`, the verdict is
+   `unchecked`, and `est_hidden = q * d(A, C)` is printed if a hole rate `q` is given.
+   The estimate is not a bound. `q` depends on species and lineage, and the hidden
+   differences are more frequent at difference sites than the Poisson model with
+   `q` from the shared sites gives.
+6. **What a lab shares.** For each pair of the chain and for the end pair, the output of
+   `cast name diffs`: the spec version, both accessions with profile hashes, `d`, `n`, and
+   one identifier per kept difference. An identifier is the two 15-base flanks of the
+   site, so the file shows the sequence around each difference and nothing else of the
+   genome. A file is a few hundred bytes. A lab that holds the middle genome's profile
+   can add `b_lacks`. A receiving lab refuses a file of another spec version, a hash that
+   differs from the record, or filter parameters that are not the defaults.
+7. **Not covered.** Per-Mb `d` (each of the three distances has its own `n`).
+   Held genomes (they bridge nothing, 7.4). A pair within `t` but not listed (the 90%
+   rule, 7.3) is not a row.
+
 ---
 
 ## 8. Conformance

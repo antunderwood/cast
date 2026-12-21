@@ -157,6 +157,8 @@ pub enum NameError {
     Merged(String),
     #[error("query: {0}")]
     Query(String),
+    #[error("triangle check: {0}")]
+    Triangle(String),
     #[error("migrate: {0}")]
     Migrate(String),
     /// An error found in one record of a records file.
