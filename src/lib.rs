@@ -14,6 +14,7 @@ pub mod cluster;
 pub mod cover;
 pub mod cover_bundle;
 pub mod distance;
+pub mod federation;
 pub mod io;
 pub mod mask;
 pub mod minn;

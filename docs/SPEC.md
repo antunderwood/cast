@@ -332,6 +332,35 @@ A query proceeds: compare sketches to shortlist candidates, fetch profiles or ma
 assemblies for the shortlist only, recompute exact distances locally. Any third party
 holding the same inputs can verify any published distance.
 
+### 6.1 Minimum federation object (proposed, record 0025, not in force)
+
+A proof of concept of this section. It has no index, no gossip and no sketch.
+
+1. **Entry.** A lab signs one entry for each of its public genomes. The entry is
+   one line of JSON with these keys, in this order: `cast_fed` (layout, 1),
+   `spec_version`, `species`, `snapshot_id`, `cutoff_date`, `accession`,
+   `first_public_date`, `profile_hash`, `read_platform`, `flags` (empty, or
+   `["mixed"]`), `published` (UTC), `lab_key`, `seq`, `previous`, `signature`.
+   An entry holds no label.
+2. **Signature.** Ed25519 (RFC 8032), over the bytes `cast-fed-v1`, a line end,
+   and the line without its `signature` key. The entry carries the public key of
+   the lab. A node accepts only the keys in its own trust list. There is no
+   issuer and no registry.
+3. **Record file.** JSON lines, named `*.fed.jsonl`, of one lab, or a merge of
+   many. `seq` counts the entries of one lab from 1. `previous` is the SHA-256
+   of the line of entry `seq - 1` (null for entry 1). A lab appends only.
+4. **Merge.** Set union. A node refuses the whole merge if any line is not a
+   valid signed entry, a key is not trusted, the chain of a lab has a gap or two
+   entries at one place, two entries of one accession differ in any field from
+   `spec_version` to `flags`, or two snapshots have one cut-off date.
+5. **Names.** A node derives the founder table and the records from the union
+   with the leader rule of 7.3. Snapshots come in cut-off date order. A profile
+   is used only if its hash is the signed hash. With the records of an earlier
+   derivation, a node refuses a union that changes a label given there.
+6. **Completeness.** A signature cannot show that an entry is missing from the
+   end of a chain, or that a lab is missing. Two nodes compare the head of each
+   chain and the SHA-256 of the genome set, which `cast fed verify` prints.
+
 ---
 
 ## 7. Nomenclature
