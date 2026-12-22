@@ -159,6 +159,70 @@ Established on simulated data, to be confirmed on real data:
 - Across species boundaries only a fraction of sites are shared and recall roughly
   halves. CAST is a within-species method.
 
+### 3.2 Minimum shared-site guard (record 0018, draft)
+
+A pair with a small `n` can show a small `d` only because few sites were compared.
+Two unrelated isolates can then look close. This happens when one genome lost many
+sites, for example from a low-yield platform or a poor assembly. The guard marks such
+a pair. It is a flag. It never changes `d` or `n`, and it never hides them.
+
+1. **Rule.** A pair is `low_n` when `n * 2 < median_n` of the species. All values are
+   whole numbers. A pair at exactly half the median is not flagged.
+2. **Frozen constants.** `median_n` is a constant of the spec version, one value per
+   species, listed in the table below and in `data/min_n.tsv`. An implementation MUST
+   NOT compute it from the data it holds, from a database, or from the genomes of the
+   run. A run-time median would make the flag depend on other isolates and would
+   break the pairwise-intrinsic rule (section 3). The fraction 1/2 is also a constant
+   of the spec version. A change to a median or to the fraction is a major version
+   change (section 1).
+3. **A species with no value has no guard.** An implementation MUST refuse the guard
+   for it and MUST NOT use a value from another species.
+4. **What a flag does.** A `low_n` result still prints `d` and `n` and carries the word
+   `low_n`. A genome whose best `n` with the genomes named before it is `low_n` gets
+   the record flag `low-n`. It keeps a label. It does not found a cluster, and the
+   merged view (7.4) does not join two clusters through it. This is the rule for a
+   `mixed` genome (7.2).
+5. **What the flag means for cases.** `low_n` does not say that two isolates are
+   unrelated. It says that a small `d` is weak evidence of a link. A lab MUST NOT call
+   an isolate in an outbreak from a `low_n` pair without a direct comparison on a
+   better sequencing run. The flag can also mark a true link. In the Ion Torrent pilot,
+   27 of 28 pairs from one outbreak, linked at 0 to 3 SNPs, fell under a floor of half
+   the median `n` of the Illumina pairs of the same study (not under the panel
+   constant, which was not run on them). The guard costs these calls on purpose.
+6. **The floor is weak, and this section says so.** The panel median comes from
+   diverse complete genomes. The `n` of two isolates from one outbreak is larger. The
+   floor is 0.38 of the typical outbreak `n` in `SAL`, 0.25 in `ECO` and 0.32 in
+   `CJE`. A genome must lose about 60 to 75% of its sites to be flagged. The guard
+   catches a gross loss only. It does not catch a milder loss inside a lineage. On the
+   Illumina outbreak pairs of the C18 study the study floor flagged 0 of 732 linked
+   pairs in four species. The panel floors of `ECO` and `CJE` flagged 0 linked pairs
+   and 0 hard negatives. It flagged the Ion Torrent pairs
+   and a Salmonella control with 74% of bases masked. The floor was set from the 5 to
+   10 times `n` deficit of Ion Torrent and ONT genomes. It was not tuned on outcome data
+   and it is not tested on fresh data.
+
+| Code | Species | Median n | Status | Panel |
+| --- | --- | --- | --- | --- |
+| `SAL` | S. enterica | 3,236,389 | measured, in `data/min_n.tsv` | 23 complete genomes, 2026-12-19 |
+| `KPN` | K. pneumoniae | 4,094,532 | measured, in `data/min_n.tsv`, proposed code | 24 complete genomes, 2026-12-19 |
+| `MTB` | M. tuberculosis | 4,239,335 | measured, in `data/min_n.tsv`, proposed code | 24 complete genomes, 2026-12-19 |
+| `SPN` | S. pneumoniae | 1,477,196 | measured, in `data/min_n.tsv`, proposed code | 24 complete genomes, 2026-12-19 |
+| `ECO` | E. coli | 2,433,842.5 | measured, NOT frozen (see below) | 24 complete genomes, 2026-12-21 |
+| `CJE` | C. jejuni | 965,850 | measured, NOT frozen (see below) | 24 complete genomes, 2026-12-21 |
+| `SAU` | S. aureus | none | no measurement, no guard | none |
+| `LMO` | L. monocytogenes | none | no measurement, no guard | none |
+
+`ECO` and `CJE` are not frozen for three reasons. The accession list of each panel is
+not yet fixed in the repository, and a new search returns other genomes. The `ECO`
+median is not a whole number, so the rounding rule must be set first. The panel median
+moves with the panel: over 2,000 random subsets of 16 of the 24 genomes, the `ECO`
+median ranged from 2.37 to 3.09 million. Until the three points are closed, `ECO` and
+`CJE` have no guard in `data/min_n.tsv`.
+
+All medians come from panels of complete genomes. A draft assembly of the same species
+has a lower `n` and is flagged more often than the table suggests. No draft panel was
+run. The guard is not set per platform.
+
 ---
 
 ## 4. Recombination filter

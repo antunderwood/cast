@@ -1,6 +1,6 @@
 # 0018. Flag a result when n is under half the species median, and keep a flagged genome out of founding and bridging
 
-- Status: proposed (draft of 2026-12-19, not posted; deciders to confirm)
+- Status: proposed (draft of 2026-12-19; revised 2026-12-22, SPEC 3.2 added, not in force)
 - Date: 2026-12-19
 - Deciders: Ant
 - Kind: scientific
@@ -78,6 +78,26 @@ principle only.
 - Tests: `tests/min_n_guard.rs`, `tests/feedback_outbreak.rs::low_n_private_isolate_never_bridges`,
   unit tests in `src/minn.rs` (boundary both sides, no overflow, no-value refusal,
   per-version lookup, data format).
+
+## Revision of 2026-12-22
+
+- Ant kept the fraction 1/2 (card of 2026-12-22). The spec says the guard catches a gross
+  loss of sites only, and gives the floor as a share of the n of a typical outbreak pair:
+  0.38 (SAL), 0.25 (ECO), 0.32 (CJE).
+- Medians now measured for ECO (2,433,842.5) and CJE (965,850) on 24-genome panels of
+  2026-12-21 (`review3/F-cjejuni-minn.md`). They are not in `data/min_n.tsv` because the
+  accession lists are not fixed, the ECO median is not a whole number and the median
+  moves with the panel (ECO 2.37 to 3.09 million over 2,000 subsets of 16). SAU and LMO
+  have no measurement.
+- No test on fresh data exists for ECO or CJE. The read-level twin test (downsampled
+  reads, 50x to 10x) is not run. It needs reads and more than 30 minutes of compute.
+- The statement "1 Campylobacter pair at exactly 0.50" of the supplement used half the
+  median of the study pairs. With the panel constant, 0 pairs are refused.
+- Flag or refuse: flag only (decision of 2026-12-22, taken under Ant's instruction to work
+  independently; Ant can reverse it). `d` and `n` are always printed, the pair carries
+  `low_n`, and it cannot found a cluster or bridge two clusters.
+- Higher floor: the downsampled-read twin test (50x to 10x, ECO and CJE) is the way to set
+  one. Until it runs, 1/2 stays.
 
 ## Open points
 
