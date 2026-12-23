@@ -175,6 +175,10 @@ enum Command {
     /// Hierarchical labels (SPEC 7): founder tables and records.
     #[command(subcommand)]
     Name(NameCommand),
+    /// Signed, append-only record files that labs share, merged by set union
+    /// (SPEC 6.1, record 0025, proposed; a proof of concept).
+    #[command(subcommand)]
+    Fed(FedCommand),
     /// Cover addresses (record 0020, draft): stable labels compared by containment.
     #[command(subcommand)]
     Cover(CoverCommand),
@@ -377,6 +381,85 @@ enum CoverCommand {
         /// Number of levels in the table's ladder.
         #[arg(long, default_value_t = 7)]
         levels: usize,
+    },
+}
+
+#[derive(Subcommand)]
+enum FedCommand {
+    /// Make the signing key of a lab and print its public key, for the trust
+    /// list of the labs that will read its entries.
+    Keygen {
+        /// New key file. Never written over an existing file. Keep it private.
+        #[arg(short, long, value_name = "FILE")]
+        output: PathBuf,
+    },
+    /// Append one signed entry for each genome of the snapshot lists to the
+    /// record file of this lab. Entries already there are left as they are.
+    Publish {
+        #[arg(long, value_name = "FILE")]
+        key: PathBuf,
+        /// Snapshot lists (record 0013) of this lab's genomes.
+        #[arg(long = "snapshot", value_name = "TSV", required = true, num_args = 1..)]
+        snapshots: Vec<PathBuf>,
+        /// Folder of mask reports, as for `cast name build`: a genome above the
+        /// mixture limit is published with the flag `mixed`.
+        #[arg(long, value_name = "DIR")]
+        mask_reports: Option<PathBuf>,
+        /// Publication time in UTC, YYYY-MM-DDTHH:MM:SSZ. It is signed.
+        #[arg(long, value_name = "TIME")]
+        published: String,
+        /// The record file of this lab, named *.fed.jsonl.
+        #[arg(long, value_name = "FILE")]
+        record_file: PathBuf,
+    },
+    /// Verify every signature, key and chain of the record files.
+    Verify {
+        /// Trust list: `#cast_trust<TAB>1`, `lab<TAB>public_key`, one row per lab.
+        #[arg(long, value_name = "TSV")]
+        trust: PathBuf,
+        /// Record files, or directories of *.fed.jsonl files.
+        #[arg(required = true)]
+        paths: Vec<PathBuf>,
+    },
+    /// Verify and write the set union of the record files as one file.
+    Merge {
+        #[arg(long, value_name = "TSV")]
+        trust: PathBuf,
+        #[arg(short, long, value_name = "FILE")]
+        output: PathBuf,
+        #[arg(required = true)]
+        paths: Vec<PathBuf>,
+    },
+    /// Verify, merge and name: the founder table and the records that
+    /// `cast name build` gives for the genomes of the union.
+    Derive {
+        #[arg(long, value_name = "SPECIES")]
+        species: String,
+        #[arg(long, value_name = "TSV")]
+        trust: PathBuf,
+        /// Folders of <accession>.castp profiles, one per node. A profile is
+        /// used only if its hash is the signed one.
+        #[arg(long = "profiles", value_name = "DIR", required = true)]
+        profiles: Vec<PathBuf>,
+        /// Founder table to write.
+        #[arg(short, long, value_name = "FILE")]
+        output: PathBuf,
+        #[arg(long, value_name = "JSONL")]
+        records: PathBuf,
+        /// Records of an earlier derivation. Refuse if any of its names would
+        /// change.
+        #[arg(long, value_name = "JSONL")]
+        frozen: Option<PathBuf>,
+        /// As for `cast name build`. Nodes must agree on it to get one table.
+        #[arg(long)]
+        min_n_guard: bool,
+        #[arg(long, default_value_t = 1, value_name = "N")]
+        threads: u32,
+        /// Most profiles held in memory at once (as for `cast name build`).
+        #[arg(long, value_name = "N", value_parser = clap::value_parser!(u64).range(2..))]
+        max_profiles_in_memory: Option<u64>,
+        #[arg(required = true)]
+        paths: Vec<PathBuf>,
     },
 }
 
@@ -1344,6 +1427,7 @@ fn run() -> Result<()> {
             writeln!(out, "flag\t{}", s.flag)?;
         }
         Command::Cover(c) => run_cover(c, &mut out)?,
+        Command::Fed(c) => run_fed(c, &mut out)?,
         Command::Name(NameCommand::Spoken { forms }) => {
             for f in &forms {
                 let s = cast::spoken::parse_spoken(f)?;
@@ -2021,4 +2105,98 @@ fn read_cover_table(path: &std::path::Path) -> Result<(cast::cover::Table, Strin
     Ok(cast::cover::read_table_text(
         &std::fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))?,
     )?)
+}
+
+fn print_union(u: &cast::federation::Union, out: &mut impl std::io::Write) -> Result<()> {
+    writeln!(out, "entries\t{}", u.entries.len())?;
+    writeln!(out, "genomes\t{}", u.claims.len())?;
+    writeln!(out, "genome_set\t{}", u.genome_set_id())?;
+    for h in &u.heads {
+        writeln!(out, "lab\t{}\t{}\t{}", h.lab, h.entries, h.id)?;
+    }
+    Ok(())
+}
+
+fn run_fed(c: FedCommand, out: &mut impl std::io::Write) -> Result<()> {
+    use cast::federation as fed;
+    match c {
+        FedCommand::Keygen { output } => {
+            writeln!(out, "public\t{}", fed::keygen(&output)?)?;
+        }
+        FedCommand::Publish {
+            key,
+            snapshots,
+            mask_reports,
+            published,
+            record_file,
+        } => {
+            let mut mixed = std::collections::BTreeSet::new();
+            if let Some(dir) = mask_reports {
+                for path in &snapshots {
+                    let s = cast::name::read_snapshot(path)?;
+                    let flags = cast::name_records::read_mask_flags(
+                        &dir,
+                        &s.species,
+                        s.genomes.iter().map(|g| g.accession.as_str()),
+                    )?;
+                    mixed.extend(flags.mixed);
+                }
+            }
+            let n = fed::publish(&key, &snapshots, &mixed, &published, &record_file)?;
+            writeln!(out, "appended\t{n}")?;
+        }
+        FedCommand::Verify { trust, paths } => {
+            print_union(&fed::union(&paths, &fed::read_trust(&trust)?)?, out)?;
+        }
+        FedCommand::Merge {
+            trust,
+            output,
+            paths,
+        } => {
+            let u = fed::union(&paths, &fed::read_trust(&trust)?)?;
+            u.write(&output)?;
+            print_union(&u, out)?;
+        }
+        FedCommand::Derive {
+            species,
+            trust,
+            profiles,
+            output,
+            records,
+            frozen,
+            min_n_guard,
+            threads,
+            max_profiles_in_memory,
+            paths,
+        } => {
+            let u = fed::union(&paths, &fed::read_trust(&trust)?)?;
+            let (lists, mixed) = u.snapshots()?;
+            let load = |acc: &str| {
+                let name = format!("{acc}.castp");
+                let path = profiles
+                    .iter()
+                    .map(|d| d.join(&name))
+                    .find(|p| p.is_file())
+                    .unwrap_or_else(|| profiles[0].join(&name));
+                cast::read_profile(&path).map_err(|source| cast::name::NameError::Profile {
+                    accession: acc.to_string(),
+                    source,
+                })
+            };
+            let res = cast::name::Resources {
+                threads: threads as usize,
+                max_profiles: max_profiles_in_memory.map(profiles_limit).transpose()?,
+            };
+            let (table, recs) =
+                cast::name::build_guarded(&species, None, &lists, &mixed, min_n_guard, &load, res)?;
+            if let Some(f) = frozen {
+                fed::check_frozen(&f, &recs)?;
+            }
+            cast::name::write_records(&records, &recs)?;
+            cast::name::write_founder_table(&output, &table)?;
+            print_union(&u, out)?;
+            writeln!(out, "founders\t{}", table.rows.len())?;
+        }
+    }
+    Ok(())
 }
