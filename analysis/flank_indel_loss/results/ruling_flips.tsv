@@ -1,0 +1,7 @@
+set	t	pairs	flipped	in2out	out2in	flips_bracket_agrees_mummer	flips_exact_agrees_mummer	flips_bracket_agrees_mm2	flips_exact_agrees_mm2	flips_with_mm2	flip_pairs_with_indel_loss
+cj300	2	250	3	3	0	3	0	3	0	3	2
+cj300	5	250	6	6	0	6	0	5	1	6	5
+ec144	2	250	14	6	8	11	3	10	4	14	0
+ec144	5	250	22	5	17	16	6	10	12	22	0
+ec150	2	250	16	12	4	14	2	12	4	16	2
+ec150	5	250	17	4	13	11	6	10	7	17	1

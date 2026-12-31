@@ -48,6 +48,30 @@ Proposed for `cast:2`. For isolates A and B:
 - SPEC 3.1 changes: the undercount next to other variants remains only at contig ends, over the caps, and in ambiguous alignments. On real data, exact CAST and R2 also overcount where a site pairs two copies of a diverged repeat (4 calls in 4 pairs).
 - Tests: property tests for symmetry, self-distance, contig orientation and order, and determinism; SPEC 8 conformance vectors for close SNP pairs, a SNP next to an indel, an insertion plus a deletion, and reversed contigs; a comparison against MUMmer dnadiff on public closed-genome pairs.
 
+## Evidence on indels in the flank (2026-12-29)
+
+Question: how many sites does a pair lose to an indel in a flank, and are they enriched for true differences?
+Data: 750 pairs of public draft assemblies, 250 each from three sets (C. jejuni cj300, E. coli ec150, E. coli ec144), drawn in strata of the earlier filtered `d`. Truth 1 is MUMmer 1-to-1 (`show-snps -C`). Truth 2 is minimap2 `-x asm5`. Stratum = truth `d` after the SPEC 4 filter. Scripts and tables: `analysis/flank_indel_loss/`.
+
+| Set | Truth d | Pairs | Sites lost to a flank indel per pair (median) | Sites lost to a flank SNP per pair | Surviving true SNPs lost to a flank indel | E (enrichment) |
+|---|---|---:|---:|---:|---:|---:|
+| C. jejuni | 0 to 5 | 86 | 240 (0.014% of sites) | 107 | 2.3% (minimap2: 4.2%) | 120 (minimap2: 156) |
+| C. jejuni | 6 to 25 | 82 | 303 (0.018%) | 458 | 1.6% (minimap2: 1.2%) | 132 (minimap2: 78) |
+| E. coli ec150 | 0 to 5 | 82 | 0 | 362 | 1.2% (3 of 255) | wide interval |
+| E. coli ec150 | 6 to 25 | 108 | 30 | 719 | 0.1% (1 of 1,150) | wide interval |
+| E. coli ec144 | 0 to 5 | 90 | 0 | 274 | 0 of 270 | 0 |
+| E. coli ec144 | 6 to 25 | 98 | 5 | 706 | 0 of 1,014 | 0 |
+
+E = (share of true SNPs near an indel) / (share of conserved bases near an indel). E of 1 is random thinning.
+
+- The loss to a flank indel is rare: 0.02% of sites at most. The min-n guard (SPEC 3.2) cannot see it.
+- The lost sites are enriched for true differences by a ratio of about 60 to 150 where the counts allow a ratio. The absolute effect is small: 0.1 to 0.7% of the surviving true SNPs over all strata.
+- Rulings: an indel loss alone moves 2 or 3 of 47 or 48 C. jejuni pairs out of t2, and 3 of 93 out of t5. In E. coli it moves 0 or 1 pair per set.
+- A SNP in the flank of another SNP is the larger loss in E. coli: 5 to 9% of the surviving true SNPs in close pairs, and 11 to 20 pairs per set that would leave t5.
+- When bracket alignment changes a ruling, it agrees with MUMmer in 9 of 9 C. jejuni pairs and 52 of 69 E. coli pairs (minimap2: 8 of 9 and 42 of 69). Few of the E. coli changes have an indel loss.
+- Bracket alignment adds 1.6 to 2.5% to the mean `n` (up to 10.5%). In close pairs the gain is 18,000 to 127,000 sites, and the flank loss is 170 to 560 sites. The extra bases are not tested for paralogs (open point 1).
+- Limits: raw deposits with no read mask; two truths that are both alignments; strata from an earlier `d`; Salmonella, TB, Klebsiella and S. aureus not tested.
+
 ## Open points before acceptance
 
 1. **Paralogs.** No guard against a site that pairs two copies of a diverged repeat was tested. Exact CAST has the same weakness.

@@ -156,6 +156,10 @@ Established on simulated data, to be confirmed on real data:
   1 to 15 bases apart; corrected from "one", 2026-12-19). Undercounting rises with
   divergence. Bracket alignment (record 0009, draft) counts them in the direct
   confirming comparison; names, sketches and indexes stay on exact sites.
+- An insertion or a deletion inside a flank removes the site in both genomes, with no flag. Measured on
+  public assemblies (record 0009, evidence of 2026-12-29): in close *C. jejuni* pairs about 240 sites per pair
+  (0.014% of sites) and 2 to 4% of the true SNPs that survive the filter; in *E. coli* 0 to 30 sites per pair
+  and 0 to 1% of those SNPs. The min-n guard (3.2) cannot see this loss. Not measured: other species.
 - Across species boundaries only a fraction of sites are shared and recall roughly
   halves. CAST is a within-species method.
 
