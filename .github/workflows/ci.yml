@@ -34,8 +34,8 @@ jobs:
           scripts/check_version_bump.sh FETCH_HEAD
       - name: Rust toolchain
         run: |
-          rustup toolchain install stable --profile minimal --component rustfmt,clippy
-          rustup default stable
+          rustup toolchain install 1.100.1 --profile minimal --component rustfmt,clippy
+          rustup default 1.100.1
       - name: Platform
         run: |
           uname -sm
